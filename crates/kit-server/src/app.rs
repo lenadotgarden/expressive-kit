@@ -238,7 +238,9 @@ impl<D: ServerApp> AppState<D> {
                     snapshot_seq = seq;
                 }
                 Ok(None) => {}
-                Err(e) => tracing::warn!(error = %e, "ignoring the snapshot, replaying the whole log"),
+                Err(e) => {
+                    tracing::warn!(error = %e, "ignoring the snapshot, replaying the whole log")
+                }
             }
         }
         let mut chain_error: Option<String> = None;
@@ -298,7 +300,8 @@ impl<D: ServerApp> AppState<D> {
         }
         let mut jobs = crate::jobs::builtin::<D>(&config);
         jobs.extend(options.jobs.iter().cloned());
-        let names: std::collections::BTreeSet<&str> = jobs.iter().map(|j| j.name.as_str()).collect();
+        let names: std::collections::BTreeSet<&str> =
+            jobs.iter().map(|j| j.name.as_str()).collect();
         anyhow::ensure!(names.len() == jobs.len(), "two jobs share a name");
         Ok(AppState(Arc::new(Inner {
             config,
@@ -612,14 +615,21 @@ impl<D: ServerApp> Inner<D> {
         self.metrics.inc(
             "kit_commands_total",
             "Commands run, by command, tier and outcome.",
-            &[("command", name), ("tier", def.tier.as_str()), ("outcome", outcome)],
+            &[
+                ("command", name),
+                ("tier", def.tier.as_str()),
+                ("outcome", outcome),
+            ],
         );
         if self.options.access_log && def.tier != Tier::Read {
             let now = self.now();
-            if let Err(e) =
-                self.store
-                    .access_log_append(now, Some(auth.token_id), name, entity.as_deref(), outcome)
-            {
+            if let Err(e) = self.store.access_log_append(
+                now,
+                Some(auth.token_id),
+                name,
+                entity.as_deref(),
+                outcome,
+            ) {
                 tracing::warn!(error = %e, "access log write failed");
             }
         }
@@ -733,7 +743,8 @@ impl<D: ServerApp> Inner<D> {
             }
         };
         drop(cp); // committed: keep the folded state
-        let expected = self.applied.load(Ordering::SeqCst) + i64::try_from(res.accepted.len()).unwrap_or(0);
+        let expected =
+            self.applied.load(Ordering::SeqCst) + i64::try_from(res.accepted.len()).unwrap_or(0);
         drop(log);
         if res.cursor == expected {
             self.applied.store(res.cursor, Ordering::SeqCst);
@@ -769,8 +780,11 @@ impl<D: ServerApp> Inner<D> {
         command: &str,
         input: &Value,
     ) -> ApiResult<(Value, String, Option<String>)> {
-        let bad = |m: &str| ApiError::new(axum::http::StatusCode::UNPROCESSABLE_ENTITY, "bad_input", m);
-        let obj = input.as_object().ok_or_else(|| bad("the input must be a JSON object"))?;
+        let bad =
+            |m: &str| ApiError::new(axum::http::StatusCode::UNPROCESSABLE_ENTITY, "bad_input", m);
+        let obj = input
+            .as_object()
+            .ok_or_else(|| bad("the input must be a JSON object"))?;
         let id = obj
             .get("confirmation_id")
             .and_then(Value::as_str)
@@ -780,7 +794,11 @@ impl<D: ServerApp> Inner<D> {
             .store
             .peek(&id)?
             .filter(|c| c.command == command)
-            .ok_or_else(|| ApiError::from(kit_store::Error::Confirmation(kit_store::ConfirmError::NotFound)))?;
+            .ok_or_else(|| {
+                ApiError::from(kit_store::Error::Confirmation(
+                    kit_store::ConfirmError::NotFound,
+                ))
+            })?;
         let mut extra = obj.clone();
         extra.remove("confirmation_id");
         let hash = (!extra.is_empty()).then(|| input_hash(&Value::Object(extra)));
@@ -799,7 +817,10 @@ impl<D: ServerApp> Inner<D> {
         input: Value,
     ) -> ApiResult<Executed> {
         let commit = def.prepares.ok_or_else(|| {
-            ApiError::internal(&format!("prepare command `{}` names no commit command", def.name))
+            ApiError::internal(&format!(
+                "prepare command `{}` names no commit command",
+                def.name
+            ))
         })?;
         let now = self.now();
         let out = {
@@ -876,7 +897,10 @@ impl<D: ServerApp> Inner<D> {
         }
         let mut p = lock(&self.backup_pending);
         if p.is_none() {
-            *p = Some((self.now() + self.options.backup_debounce_ms, reason.to_owned()));
+            *p = Some((
+                self.now() + self.options.backup_debounce_ms,
+                reason.to_owned(),
+            ));
         }
     }
 
@@ -944,10 +968,30 @@ impl<D: ServerApp> Inner<D> {
     /// Set the gauges and render the Prometheus text.
     pub fn render_metrics(&self) -> String {
         let m = &self.metrics;
-        m.set("kit_ops", "Ops held in memory.", &[], self.read_log().op_count() as f64);
-        m.set("kit_cursor", "Highest op sequence applied.", &[], self.applied.load(Ordering::SeqCst) as f64);
-        m.set("kit_chain_seq", "Length of the sealed chain.", &[], self.read_log().chain_head().seq as f64);
-        m.set("kit_fold_milliseconds", "Duration of the startup fold.", &[], self.fold_ms as f64);
+        m.set(
+            "kit_ops",
+            "Ops held in memory.",
+            &[],
+            self.read_log().op_count() as f64,
+        );
+        m.set(
+            "kit_cursor",
+            "Highest op sequence applied.",
+            &[],
+            self.applied.load(Ordering::SeqCst) as f64,
+        );
+        m.set(
+            "kit_chain_seq",
+            "Length of the sealed chain.",
+            &[],
+            self.read_log().chain_head().seq as f64,
+        );
+        m.set(
+            "kit_fold_milliseconds",
+            "Duration of the startup fold.",
+            &[],
+            self.fold_ms as f64,
+        );
         m.set(
             "kit_uptime_seconds",
             "Seconds since the server opened its database.",
@@ -955,8 +999,17 @@ impl<D: ServerApp> Inner<D> {
             ((self.now() - self.started_ms) / 1000) as f64,
         );
         if let Ok(st) = self.store.outbox_stats() {
-            for (state, n) in [("pending", st.pending), ("done", st.done), ("dead", st.dead)] {
-                m.set("kit_outbox_rows", "Outbox rows by state.", &[("state", state)], n as f64);
+            for (state, n) in [
+                ("pending", st.pending),
+                ("done", st.done),
+                ("dead", st.dead),
+            ] {
+                m.set(
+                    "kit_outbox_rows",
+                    "Outbox rows by state.",
+                    &[("state", state)],
+                    n as f64,
+                );
             }
         }
         for (name, st) in lock(&self.job_stats).iter() {
@@ -971,7 +1024,13 @@ impl<D: ServerApp> Inner<D> {
     }
 
     /// Record the result of one job run (stats, metrics, log line).
-    pub fn record_job(&self, name: &str, started_ms: i64, took: std::time::Duration, res: &anyhow::Result<()>) {
+    pub fn record_job(
+        &self,
+        name: &str,
+        started_ms: i64,
+        took: std::time::Duration,
+        res: &anyhow::Result<()>,
+    ) {
         let mut stats = lock(&self.job_stats);
         let st = stats.entry(name.to_owned()).or_default();
         st.runs += 1;
@@ -996,7 +1055,11 @@ impl<D: ServerApp> Inner<D> {
             &[("job", name), ("outcome", outcome)],
         );
         match res {
-            Ok(()) => tracing::debug!(job = name, ms = u64::try_from(took.as_millis()).unwrap_or(0), "job done"),
+            Ok(()) => tracing::debug!(
+                job = name,
+                ms = u64::try_from(took.as_millis()).unwrap_or(0),
+                "job done"
+            ),
             Err(e) => tracing::warn!(job = name, error = %format!("{e:#}"), "job failed"),
         }
     }
@@ -1198,12 +1261,19 @@ fn load_snapshot<D: ServerApp>(store: &Store) -> anyhow::Result<Option<(OpLog<D:
     // the snapshot must be anchored in this database: the sealed link it was taken at has to be there
     let seq = snap.meta.extra["chain_seq"].as_i64().unwrap_or(0);
     if seq > 0 {
-        let want = snap.meta.extra["chain_hash"].as_str().unwrap_or_default().to_owned();
+        let want = snap.meta.extra["chain_hash"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         let have: Option<String> = store.read(|c| {
             use rusqlite::OptionalExtension;
             Ok::<_, kit_store::Error>(
-                c.query_row("SELECT seal_hash FROM ops WHERE seal_seq = ?1", [seq], |r| r.get(0))
-                    .optional()?,
+                c.query_row(
+                    "SELECT seal_hash FROM ops WHERE seal_seq = ?1",
+                    [seq],
+                    |r| r.get(0),
+                )
+                .optional()?,
             )
         })?;
         if have.as_deref() != Some(want.as_str()) {

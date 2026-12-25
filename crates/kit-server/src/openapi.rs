@@ -19,6 +19,8 @@ use utoipa::OpenApi;
 #[openapi(
     paths(
         api::healthz,
+        api::readyz,
+        api::metrics,
         api::meta,
         api::chain,
         api::sync_push,

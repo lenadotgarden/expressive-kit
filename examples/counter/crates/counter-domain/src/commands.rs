@@ -33,6 +33,15 @@ impl Ctx {
     fn new_id(&self) -> Id {
         self.base.new_id()
     }
+
+    fn effect(&self, e: kit_registry::SideEffect) {
+        self.base.effect(e);
+    }
+
+    /// The effects the handlers queued (what `CommandSet::effects_of` returns).
+    pub fn take_effects(&self) -> Vec<kit_registry::SideEffect> {
+        self.base.take_effects()
+    }
 }
 
 model! {
@@ -299,6 +308,31 @@ fn period_close(
     c: &Ctx,
     i: CloseIn,
 ) -> Result<(Vec<Op<CounterOp>>, PeriodCard)> {
+    let (ops, card) = close_parts(l, c, i)?;
+    // after the transaction commits the outbox tells the outside world (retry, backoff, idempotent by key)
+    c.effect(kit_registry::SideEffect::new(
+        "period_closed",
+        format!("period:{}", card.label),
+        serde_json::json!({"label": card.label, "grand_total": card.grand_total}),
+    ));
+    Ok((ops, card))
+}
+
+/// The preview of a close: what would be sealed, nothing written (the Prepare tier).
+fn period_close_prepare(
+    l: &OpLog<Counter>,
+    c: &Ctx,
+    i: CloseIn,
+) -> Result<(Vec<Op<CounterOp>>, PeriodCard)> {
+    let (_ops, card) = close_parts(l, c, i)?;
+    Ok((vec![], card))
+}
+
+fn close_parts(
+    l: &OpLog<Counter>,
+    c: &Ctx,
+    i: CloseIn,
+) -> Result<(Vec<Op<CounterOp>>, PeriodCard)> {
     let label = check_name(&i.label)?;
     let views = state::view(l);
     let counters: Vec<ClosedCounter> = views
@@ -394,6 +428,10 @@ commands! {
             "Delete a counter and all its increments from every view. A tombstone: the facts stay in the log. Needs explicit confirmation and an idempotency key.", r#"{"counter_id":"<id>"}"#, KeyRequired, true;
         period_close, Admin, CloseIn, PeriodCard, period_close,
             "Close a period: seal the totals of all counters in the hash chain. Server only, immutable, cannot be undone.", r#"{"label":"2026-12"}"#, KeyRequired, false;
+        period_close_prepare, Admin, CloseIn, PeriodCard, period_close_prepare,
+            "Preview closing a period and get a confirmation (valid ten minutes, bound to this input). Writes nothing. A caller without commit rights gets an approval_url for a person.", r#"{"label":"2026-12"}"#, Natural, false, prepares("period_close_approved");
+        period_close_approved, Admin, CloseIn, PeriodCard, period_close,
+            "Close the period prepared by `period_close_prepare`: pass its `confirmation_id`. Single use, needs commit rights, sealed and immutable.", r#"{"confirmation_id":"<id>"}"#, KeyRecommended, false, consumes_confirmation();
         period_list, Read, EmptyIn, PeriodsOut, period_list,
             "The closed periods in chain order with their hashes.", "{}", Natural, false;
         ledger_verify, Read, EmptyIn, VerifyOut, ledger_verify,

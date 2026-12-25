@@ -5,7 +5,10 @@
 
 use counter_domain::Counter;
 use kit_oplog::OpLog;
-use kit_server::{Alias, LocalNow, McpPrompt, McpResource, Notification, ServerApp, Verb};
+use kit_server::{
+    Alias, EffectError, EffectFuture, Job, LocalNow, McpPrompt, McpResource, Notification,
+    ServerApp, ServerBuilder, SideEffect, TierBudgets, Verb,
+};
 use serde_json::Value;
 
 /// The server-side description of the counter app.
@@ -119,6 +122,15 @@ impl ServerApp for CounterApp {
         PROMPTS
     }
 
+    fn run_effect(effect: SideEffect) -> EffectFuture {
+        Box::pin(async move {
+            match effect.kind.as_str() {
+                "period_closed" => deliver(&effect),
+                other => Err(EffectError::Permanent(format!("no executor for `{other}`"))),
+            }
+        })
+    }
+
     fn validate_push_prefs(prefs: &Value) -> Result<Value, String> {
         let min = prefs
             .get("remind_at_min")
@@ -153,4 +165,73 @@ impl ServerApp for CounterApp {
             Vec::new()
         }
     }
+}
+
+/// What the `period_closed` effect delivered (the example's stand-in for a webhook): `(key, payload)`.
+/// Also appended to the file named by `COUNTER_EFFECT_LOG` when set.
+pub fn delivered() -> Vec<(String, Value)> {
+    DELIVERED.lock().map(|d| d.clone()).unwrap_or_default()
+}
+
+static DELIVERED: std::sync::Mutex<Vec<(String, Value)>> = std::sync::Mutex::new(Vec::new());
+
+fn deliver(effect: &SideEffect) -> Result<(), EffectError> {
+    let label = effect.payload["label"].as_str().unwrap_or_default();
+    // a label starting with `flaky` fails once per key: the outbox retries it with backoff
+    if label.starts_with("flaky") {
+        static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        let mut seen = SEEN
+            .lock()
+            .map_err(|e| EffectError::Permanent(e.to_string()))?;
+        if !seen.contains(&effect.key) {
+            seen.push(effect.key.clone());
+            return Err(EffectError::Transient("the webhook answered 503".into()));
+        }
+    }
+    if label.starts_with("dead") {
+        return Err(EffectError::Permanent(
+            "the webhook refused the call".into(),
+        ));
+    }
+    let mut d = DELIVERED
+        .lock()
+        .map_err(|e| EffectError::Permanent(e.to_string()))?;
+    if !d.iter().any(|(k, _)| *k == effect.key) {
+        d.push((effect.key.clone(), effect.payload.clone()));
+    }
+    if let Ok(path) = std::env::var("COUNTER_EFFECT_LOG") {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(f, "{} {}", effect.key, effect.payload);
+        }
+    }
+    Ok(())
+}
+
+/// The nightly audit job: re-verify the sealed chain; a broken chain fails the job (visible in `/metrics`).
+pub fn ledger_audit_job() -> Job<CounterApp> {
+    Job::every(
+        "ledger_audit",
+        std::time::Duration::from_secs(6 * 3600),
+        |app| async move {
+            let (len, head) = app
+                .blocking(|i| i.verify_chain())
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            tracing::info!(len, head, "ledger audit ok");
+            Ok(())
+        },
+    )
+}
+
+/// The server as the counter binary runs it.
+pub fn builder() -> ServerBuilder<CounterApp> {
+    ServerBuilder::<CounterApp>::new()
+        .job(ledger_audit_job())
+        .tier_budgets(TierBudgets::standard())
+        .access_log(true)
 }

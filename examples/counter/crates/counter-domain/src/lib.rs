@@ -60,4 +60,8 @@ impl CommandSet for Counter {
     fn make_ctx(_log: &OpLog<Counter>, base: OpCtx) -> Ctx {
         Ctx::new(base)
     }
+
+    fn effects_of(ctx: &Ctx) -> Vec<kit_registry::SideEffect> {
+        ctx.take_effects()
+    }
 }

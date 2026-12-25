@@ -86,7 +86,8 @@ impl TierBudgets {
 pub type ReadyFn<D> = fn(&AppState<D>) -> Result<(), String>;
 
 /// Where an extra subcommand runs.
-pub type ExtraRun = fn(Config, clap::ArgMatches) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>;
+pub type ExtraRun =
+    fn(Config, clap::ArgMatches) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>;
 
 /// An extra CLI subcommand (`rules check`, `verify`, `fec`).
 #[derive(Clone)]

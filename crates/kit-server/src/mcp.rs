@@ -62,14 +62,47 @@ fn to_object(v: &Value) -> Arc<Map<String, Value>> {
     Arc::new(m)
 }
 
-/// Build the MCP tool list from the registry.
-pub fn tools<D: ServerApp>(app: &AppState<D>) -> Vec<Tool> {
+/// Whether the caller sees the tool: a caller that cannot commit does not see commit tools (it prepares, a
+/// person approves), and nobody sees what its scope or capabilities rule out.
+pub fn visible(c: &CommandMeta, auth: &AuthInfo) -> bool {
+    use kit_registry::{CallerKind, Tier};
+    if auth.scope < c.scope {
+        return false;
+    }
+    if c.tier == Tier::Commit && !auth.can_commit {
+        return false;
+    }
+    match (auth.kind, c.capability) {
+        (CallerKind::Human, _) | (CallerKind::Agent, None) => true,
+        (_, Some(cap)) => auth.capabilities.iter().any(|x| x == cap),
+        (CallerKind::Integration, None) => false,
+    }
+}
+
+/// Build the MCP tool list from the registry (every tool when `auth` is `None`, else what that caller may see).
+pub fn tools<D: ServerApp>(app: &AppState<D>, auth: Option<&AuthInfo>) -> Vec<Tool> {
     app.0
         .catalog
         .0
         .iter()
+        .filter(|c| auth.is_none_or(|a| visible(c, a)))
         .map(|c| {
             let mutation = c.scope != kit_registry::Scope::Read;
+            let read_only = c
+                .mcp
+                .read_only
+                .unwrap_or(!mutation && c.tier == kit_registry::Tier::Read);
+            let destructive = c.mcp.destructive.unwrap_or(
+                c.needs_confirmation
+                    || matches!(
+                        c.tier,
+                        kit_registry::Tier::Commit | kit_registry::Tier::External
+                    ),
+            );
+            let idempotent = c
+                .mcp
+                .idempotent
+                .unwrap_or(c.idempotency == kit_registry::Idempotency::Natural);
             let mut input = to_object(&c.input_schema);
             if c.needs_confirmation {
                 let mut m = (*input).clone();
@@ -89,8 +122,9 @@ pub fn tools<D: ServerApp>(app: &AppState<D>) -> Vec<Tool> {
             let mut t = Tool::new(c.name, tool_description(c), input)
                 .with_annotations(
                     ToolAnnotations::new()
-                        .read_only(!mutation)
-                        .destructive(c.needs_confirmation)
+                        .read_only(read_only)
+                        .destructive(destructive)
+                        .idempotent(idempotent)
                         .open_world(false),
                 );
             if c.output_schema.is_object() {
@@ -129,9 +163,13 @@ impl<D: ServerApp> ServerHandler for KitMcp<D> {
     async fn list_tools(
         &self,
         _r: Option<PaginatedRequestParams>,
-        _c: RequestContext<RoleServer>,
+        c: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        Ok(ListToolsResult::with_all_items(tools(&self.app)))
+        let auth = auth_of(&c)?;
+        Ok(ListToolsResult::with_all_items(tools(
+            &self.app,
+            Some(&auth),
+        )))
     }
 
     async fn call_tool(

@@ -88,7 +88,9 @@ pub fn bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
 
 /// Resolve a presented secret to a live token.
 pub async fn authenticate<D: ServerApp>(app: &AppState<D>, secret: &str) -> ApiResult<AuthInfo> {
-    authenticate_with_allowlist(app, secret).await.map(|(a, _)| a)
+    authenticate_with_allowlist(app, secret)
+        .await
+        .map(|(a, _)| a)
 }
 
 /// [`authenticate`] that also returns the token's address allow-list (for the middleware).
@@ -202,12 +204,20 @@ pub fn ip_allowed(ip: std::net::IpAddr, allow: &[String]) -> bool {
         match (ip, net) {
             (std::net::IpAddr::V4(a), std::net::IpAddr::V4(n)) => {
                 let bits = bits.unwrap_or(32).min(32);
-                let mask = if bits == 0 { 0 } else { u32::MAX << (32 - bits) };
+                let mask = if bits == 0 {
+                    0
+                } else {
+                    u32::MAX << (32 - bits)
+                };
                 u32::from(a) & mask == u32::from(n) & mask
             }
             (std::net::IpAddr::V6(a), std::net::IpAddr::V6(n)) => {
                 let bits = bits.unwrap_or(128).min(128);
-                let mask = if bits == 0 { 0 } else { u128::MAX << (128 - bits) };
+                let mask = if bits == 0 {
+                    0
+                } else {
+                    u128::MAX << (128 - bits)
+                };
                 u128::from(a) & mask == u128::from(n) & mask
             }
             _ => false,
@@ -260,7 +270,10 @@ mod tests {
         assert!(ip_allowed(ip("::1"), &l(&["::1"])));
         assert!(ip_allowed(ip("fd7a:115c::5"), &l(&["fd7a:115c::/32"])));
         assert!(!ip_allowed(ip("fd00::5"), &l(&["fd7a:115c::/32"])));
-        assert!(!ip_allowed(ip("10.0.0.1"), &l(&["::1", "garbage", "10.0.0.0/x"])), "family mismatch and junk never match");
+        assert!(
+            !ip_allowed(ip("10.0.0.1"), &l(&["::1", "garbage", "10.0.0.0/x"])),
+            "family mismatch and junk never match"
+        );
         assert!(ip_allowed(ip("8.8.8.8"), &l(&["0.0.0.0/0"])));
     }
 

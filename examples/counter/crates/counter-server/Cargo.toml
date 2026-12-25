@@ -29,6 +29,7 @@ embed-web = ["dep:rust-embed", "kit-server/embed-web"]
 counter-domain = { path = "../counter-domain", features = ["schemars", "openapi"] }
 kit-server = { workspace = true }
 anyhow = { workspace = true }
+tracing = { workspace = true }
 kit-oplog = { workspace = true }
 tokio = { workspace = true }
 serde_json = { workspace = true }

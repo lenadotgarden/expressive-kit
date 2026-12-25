@@ -86,9 +86,7 @@ pub fn token_create_with<D: ServerApp>(cfg: &Config, r: &TokenRequest) -> Result
     t.entities.clone_from(&r.entities);
     t.capabilities.clone_from(&r.capabilities);
     t.ip_allowlist.clone_from(&r.ip_allowlist);
-    t.expires_at = r
-        .expires_in_days
-        .map(|d| now + i64::from(d) * 86_400_000);
+    t.expires_at = r.expires_in_days.map(|d| now + i64::from(d) * 86_400_000);
     let rec = store.create_token_with(&t)?;
     eprintln!(
         "token #{} `{}` ({}, {}, commit {}) created. It is shown only once; only its SHA-256 is stored.",
@@ -344,12 +342,18 @@ pub async fn healthcheck(cfg: &Config, addr: Option<&str>) -> Result<()> {
     }
 }
 
-fn init_logging(json: bool) {
+fn init_logging<D: ServerApp>(json: bool, extra: Option<crate::redact::Redactor>) {
+    use crate::redact::{RedactingWriter, Redactor, compose, redact_tokens};
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let prefix = D::TOKEN_PREFIX;
+    let tokens: Redactor = std::sync::Arc::new(move |l: &str| redact_tokens(prefix, l));
+    let mut rules = vec![tokens];
+    rules.extend(extra);
+    let writer = RedactingWriter::new(std::io::stderr, compose(rules));
     let b = tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_writer(std::io::stderr);
+        .with_writer(writer);
     if json {
         let _ = b.json().try_init();
     } else {
@@ -543,7 +547,7 @@ pub async fn run_with<D: ServerApp>(
 ) -> Result<()> {
     let m = command_with::<D>(&opts.commands).get_matches_from(args);
     let config = from_matches(&m).map_err(|e| anyhow::anyhow!(e))?;
-    init_logging(config.log_json);
+    init_logging::<D>(config.log_json, opts.redactor.clone());
     match m.subcommand() {
         None | Some(("serve", _)) => serve_with::<D>(config, opts).await,
         Some(("token", t)) => match t.subcommand() {
@@ -609,8 +613,9 @@ fn token_request(a: &clap::ArgMatches) -> Result<TokenRequest> {
     Ok(TokenRequest {
         name: a.get_one::<String>("name").cloned().unwrap_or_default(),
         scope: parse_scope(a.get_one::<String>("scope").map_or("write", String::as_str))?,
-        kind: kit_registry::CallerKind::parse(kind)
-            .with_context(|| format!("unknown kind `{kind}` (expected human, agent or integration)"))?,
+        kind: kit_registry::CallerKind::parse(kind).with_context(|| {
+            format!("unknown kind `{kind}` (expected human, agent or integration)")
+        })?,
         can_commit: a.get_one::<bool>("can-commit").copied(),
         entities: list("entities"),
         capabilities: list("capabilities"),

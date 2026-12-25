@@ -119,8 +119,13 @@ mod tests {
 
     #[test]
     fn tokens_and_bearer_headers_disappear() {
-        let secret = format!("cnt_{}", "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst");
-        let line = format!("{{\"msg\":\"auth\",\"authorization\":\"Bearer {secret}\",\"t\":\"{secret}\",\"ok\":true}}");
+        let secret = format!(
+            "cnt_{}",
+            "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst"
+        );
+        let line = format!(
+            "{{\"msg\":\"auth\",\"authorization\":\"Bearer {secret}\",\"t\":\"{secret}\",\"ok\":true}}"
+        );
         let out = redact_tokens("cnt_", &line);
         assert!(!out.contains("abcdefghij"), "{out}");
         assert!(out.contains("Bearer [redacted]"), "{out}");
@@ -159,6 +164,9 @@ mod tests {
             let mut g = w.make_writer();
             g.write_all(b"pay 4242 now").unwrap();
         }
-        assert_eq!(String::from_utf8(sink.lock().unwrap().clone()).unwrap(), "PAY #### NOW");
+        assert_eq!(
+            String::from_utf8(sink.lock().unwrap().clone()).unwrap(),
+            "PAY #### NOW"
+        );
     }
 }

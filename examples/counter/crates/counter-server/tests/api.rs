@@ -12,6 +12,8 @@ mod common;
 
 #[path = "suites/pairing.rs"]
 mod pairing;
+#[path = "suites/perf.rs"]
+mod perf;
 #[path = "suites/push.rs"]
 mod push;
 #[path = "suites/rest_mcp.rs"]

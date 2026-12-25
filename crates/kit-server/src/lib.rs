@@ -41,7 +41,13 @@ pub mod scheduler;
 pub mod serve;
 pub mod web;
 
+pub use backup::{ArtifactEncryptor, RotationPolicy};
 pub use domain::{Alias, LocalNow, McpPrompt, McpResource, Notification, Payload, ServerApp, Verb};
+pub use domain::{EffectError, EffectFuture};
+pub use kit_registry::SideEffect;
+pub use options::{Budget, ServerBuilder, ServerOptions, TierBudgets};
+pub use redact::Redactor;
+pub use scheduler::Job;
 
 use app::AppState;
 use auth::AuthInfo;
@@ -125,7 +131,7 @@ async fn host_origin_guard<D: ServerApp>(
         .get(header::HOST)
         .and_then(|v| v.to_str().ok());
     let path = req.uri().path();
-    if path != "/healthz" && !guard::host_allowed(host, &cfg.allowed_hosts) {
+    if path != "/healthz" && path != "/readyz" && !guard::host_allowed(host, &cfg.allowed_hosts) {
         return ApiError::new(
             StatusCode::FORBIDDEN,
             "invalid_host",
@@ -310,6 +316,7 @@ pub fn build_router_with<D: ServerApp>(
         .route("/api/v1/push/test", post(push_api::test))
         .route("/api/v1/push/due", get(push_api::due))
         .route("/api/v1/chain", get(api::chain))
+        .route("/metrics", get(api::metrics))
         .nest("/api/v1", rest::router())
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .merge(
@@ -327,6 +334,9 @@ pub fn build_router_with<D: ServerApp>(
                 .route_service("/mcp", mcp::service(app.clone()))
                 .layer(DefaultBodyLimit::max(BODY_LIMIT)),
         );
+    if let Some(f) = app.0.options.authed_routes {
+        api_routes = api_routes.merge(f());
+    }
     if let Some(g) = governor {
         api_routes = api_routes.layer(g);
     }
@@ -338,9 +348,16 @@ pub fn build_router_with<D: ServerApp>(
         .with_state(app.clone());
 
     let spec_for_route = spec.clone();
+    let embedded = embedded.or(app.0.options.embedded);
+    let public_extra: Router = app
+        .0
+        .options
+        .public_routes
+        .map_or_else(Router::new, |f| f().with_state(app.clone()));
     let assets = Arc::new(web::Assets::from_dir(cfg.web_dir.as_deref(), embedded));
     let mut router = Router::new()
         .route("/healthz", get(api::healthz))
+        .route("/readyz", get(api::readyz))
         // The pairing code is the credential: no bearer, its own failed-attempt limiter.
         .route(
             "/api/v1/pair/claim",
@@ -354,6 +371,7 @@ pub fn build_router_with<D: ServerApp>(
             }),
         )
         .with_state(app.clone())
+        .merge(public_extra)
         .merge(utoipa_scalar::Scalar::with_url(
             "/docs",
             spec.as_ref().clone(),

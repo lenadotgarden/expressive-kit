@@ -12,5 +12,5 @@ async fn main() -> anyhow::Result<()> {
     let embedded = Some(kit_server::web::Assets::from_rust_embed::<Web>());
     #[cfg(not(feature = "embed-web"))]
     let embedded = None;
-    kit_server::cli::run::<counter_server::CounterApp>(embedded).await
+    counter_server::builder().embedded(embedded).run().await
 }

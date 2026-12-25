@@ -59,8 +59,10 @@ fn parse_field(s: &str, min: u32, max: u32, name: &str) -> Result<(u64, bool)> {
             (min, max)
         } else if let Some((a, b)) = range.split_once('-') {
             (
-                a.parse::<u32>().with_context(|| format!("bad {name} `{a}`"))?,
-                b.parse::<u32>().with_context(|| format!("bad {name} `{b}`"))?,
+                a.parse::<u32>()
+                    .with_context(|| format!("bad {name} `{a}`"))?,
+                b.parse::<u32>()
+                    .with_context(|| format!("bad {name} `{b}`"))?,
             )
         } else {
             let v = range
@@ -86,7 +88,10 @@ impl CronExpr {
     pub fn parse(expr: &str) -> Result<Self> {
         let f: Vec<&str> = expr.split_whitespace().collect();
         if f.len() != 5 {
-            bail!("a cron expression has 5 fields (minute hour day-of-month month day-of-week), got {}", f.len());
+            bail!(
+                "a cron expression has 5 fields (minute hour day-of-month month day-of-week), got {}",
+                f.len()
+            );
         }
         let (minutes, _) = parse_field(f[0], 0, 59, "minute")?;
         let (hours, _) = parse_field(f[1], 0, 23, "hour")?;
@@ -151,7 +156,10 @@ impl CronExpr {
         for n in 0..(366 * 5) {
             if self.day_matches(day) {
                 let (h0, m0) = if n == 0 {
-                    (u32::from(start.hour().unsigned_abs()), u32::from(start.minute().unsigned_abs()))
+                    (
+                        u32::from(start.hour().unsigned_abs()),
+                        u32::from(start.minute().unsigned_abs()),
+                    )
                 } else {
                     (0, 0)
                 };
@@ -343,13 +351,25 @@ mod tests {
         let c = CronExpr::parse("0 3 * * *").unwrap();
         let paris = tz("Europe/Paris");
         // winter: 03:00 Paris = 02:00 UTC
-        assert_eq!(at(c.next_after(ms("2026-12-19T12:00:00Z"), &paris).unwrap()), "2026-12-20T02:00:00Z");
+        assert_eq!(
+            at(c.next_after(ms("2026-12-19T12:00:00Z"), &paris).unwrap()),
+            "2026-12-20T02:00:00Z"
+        );
         // before 03:00 the same day
-        assert_eq!(at(c.next_after(ms("2026-12-19T00:30:00Z"), &paris).unwrap()), "2026-12-19T02:00:00Z");
+        assert_eq!(
+            at(c.next_after(ms("2026-12-19T00:30:00Z"), &paris).unwrap()),
+            "2026-12-19T02:00:00Z"
+        );
         // strictly after: at exactly 03:00 the next run is tomorrow
-        assert_eq!(at(c.next_after(ms("2026-12-19T02:00:00Z"), &paris).unwrap()), "2026-12-20T02:00:00Z");
+        assert_eq!(
+            at(c.next_after(ms("2026-12-19T02:00:00Z"), &paris).unwrap()),
+            "2026-12-20T02:00:00Z"
+        );
         // summer: 03:00 Paris = 01:00 UTC
-        assert_eq!(at(c.next_after(ms("2026-07-01T00:00:00Z"), &paris).unwrap()), "2026-07-01T01:00:00Z");
+        assert_eq!(
+            at(c.next_after(ms("2026-07-01T00:00:00Z"), &paris).unwrap()),
+            "2026-07-01T01:00:00Z"
+        );
     }
 
     #[test]
@@ -357,33 +377,75 @@ mod tests {
         let utc = tz("UTC");
         let c = CronExpr::parse("*/15 9-10 * * 1-5").unwrap();
         // 2026-12-19 is a Saturday: next match is Monday the 21st 09:00
-        assert_eq!(at(c.next_after(ms("2026-12-19T08:00:00Z"), &utc).unwrap()), "2026-12-21T09:00:00Z");
-        assert_eq!(at(c.next_after(ms("2026-12-21T09:00:00Z"), &utc).unwrap()), "2026-12-21T09:15:00Z");
-        assert_eq!(at(c.next_after(ms("2026-12-21T10:45:00Z"), &utc).unwrap()), "2026-12-22T09:00:00Z");
+        assert_eq!(
+            at(c.next_after(ms("2026-12-19T08:00:00Z"), &utc).unwrap()),
+            "2026-12-21T09:00:00Z"
+        );
+        assert_eq!(
+            at(c.next_after(ms("2026-12-21T09:00:00Z"), &utc).unwrap()),
+            "2026-12-21T09:15:00Z"
+        );
+        assert_eq!(
+            at(c.next_after(ms("2026-12-21T10:45:00Z"), &utc).unwrap()),
+            "2026-12-22T09:00:00Z"
+        );
         let l = CronExpr::parse("5,35 * * * *").unwrap();
-        assert_eq!(at(l.next_after(ms("2026-12-19T08:05:30Z"), &utc).unwrap()), "2026-12-19T08:35:00Z");
+        assert_eq!(
+            at(l.next_after(ms("2026-12-19T08:05:30Z"), &utc).unwrap()),
+            "2026-12-19T08:35:00Z"
+        );
         // Sunday is 0 and 7
         let sun0 = CronExpr::parse("0 0 * * 0").unwrap();
         let sun7 = CronExpr::parse("0 0 * * 7").unwrap();
-        assert_eq!(sun0.next_after(ms("2026-12-19T00:00:00Z"), &utc), sun7.next_after(ms("2026-12-19T00:00:00Z"), &utc));
-        assert_eq!(at(sun0.next_after(ms("2026-12-19T00:00:00Z"), &utc).unwrap()), "2026-12-20T00:00:00Z");
+        assert_eq!(
+            sun0.next_after(ms("2026-12-19T00:00:00Z"), &utc),
+            sun7.next_after(ms("2026-12-19T00:00:00Z"), &utc)
+        );
+        assert_eq!(
+            at(sun0.next_after(ms("2026-12-19T00:00:00Z"), &utc).unwrap()),
+            "2026-12-20T00:00:00Z"
+        );
     }
 
     #[test]
     fn both_day_fields_restricted_means_either() {
         let utc = tz("UTC");
         let c = CronExpr::parse("0 0 13 * 5").unwrap(); // the 13th or any Friday
-        assert_eq!(at(c.next_after(ms("2026-12-01T00:00:00Z"), &utc).unwrap()), "2026-12-04T00:00:00Z"); // Friday
-        assert_eq!(at(c.next_after(ms("2026-12-11T00:00:00Z"), &utc).unwrap()), "2026-12-13T00:00:00Z"); // the 13th
+        assert_eq!(
+            at(c.next_after(ms("2026-12-01T00:00:00Z"), &utc).unwrap()),
+            "2026-12-04T00:00:00Z"
+        ); // Friday
+        assert_eq!(
+            at(c.next_after(ms("2026-12-11T00:00:00Z"), &utc).unwrap()),
+            "2026-12-13T00:00:00Z"
+        ); // the 13th
     }
 
     #[test]
     fn impossible_and_malformed_expressions() {
-        assert!(CronExpr::parse("0 0 31 2 *").unwrap().next_after(0, &tz("UTC")).is_none());
-        for bad in ["", "* * * *", "60 * * * *", "* 24 * * *", "* * 0 * *", "* * * 13 *", "*/0 * * * *", "a * * * *", "5-1 * * * *"] {
+        assert!(
+            CronExpr::parse("0 0 31 2 *")
+                .unwrap()
+                .next_after(0, &tz("UTC"))
+                .is_none()
+        );
+        for bad in [
+            "",
+            "* * * *",
+            "60 * * * *",
+            "* 24 * * *",
+            "* * 0 * *",
+            "* * * 13 *",
+            "*/0 * * * *",
+            "a * * * *",
+            "5-1 * * * *",
+        ] {
             assert!(CronExpr::parse(bad).is_err(), "{bad}");
         }
-        assert_eq!(CronExpr::parse("  0 3 * * * ").unwrap().as_str(), "0 3 * * *");
+        assert_eq!(
+            CronExpr::parse("  0 3 * * * ").unwrap().as_str(),
+            "0 3 * * *"
+        );
     }
 
     #[test]
@@ -391,6 +453,9 @@ mod tests {
         let s = Schedule::Every(Duration::from_secs(5));
         assert_eq!(s.wait_ms(123, &tz("UTC")), Some(5_000));
         let c = Schedule::cron("*/10 * * * *").unwrap();
-        assert_eq!(c.wait_ms(ms("2026-12-19T08:00:01Z"), &tz("UTC")), Some(599_000));
+        assert_eq!(
+            c.wait_ms(ms("2026-12-19T08:00:01Z"), &tz("UTC")),
+            Some(599_000)
+        );
     }
 }

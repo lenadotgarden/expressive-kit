@@ -806,3 +806,53 @@ pub async fn chain<D: ServerApp>(
     })
     .await
 }
+
+// ---- readiness and metrics ------------------------------------------------------
+
+/// Readiness: the database answers and every extra check the app registered passes.
+#[utoipa::path(get, path = "/readyz", tag = "meta",
+    responses((status = 200, description = "Ready"), (status = 503, description = "Not ready")))]
+pub async fn readyz<D: ServerApp>(State(app): State<AppState<D>>) -> Response {
+    let db = app.blocking(|i| Ok(i.store().cursor()?)).await;
+    let mut checks = vec![json!({
+        "name": "database",
+        "ok": db.is_ok(),
+        "detail": db.as_ref().err().map(|e| e.detail.clone()),
+    })];
+    let mut ok = db.is_ok();
+    for (name, f) in &app.0.options.ready_checks {
+        let r = f(&app);
+        ok &= r.is_ok();
+        checks.push(json!({"name": name, "ok": r.is_ok(), "detail": r.err()}));
+    }
+    let status = if ok {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (
+        status,
+        Json(json!({"status": if ok { "ready" } else { "unavailable" }, "checks": checks})),
+    )
+        .into_response()
+}
+
+/// Prometheus text exposition (admin).
+#[utoipa::path(get, path = "/metrics", tag = "meta", security(("bearer" = [])),
+    responses((status = 200, description = "Prometheus text", content_type = "text/plain"),
+              (status = 403, body = Problem, content_type = "application/problem+json")))]
+pub async fn metrics<D: ServerApp>(
+    State(app): State<AppState<D>>,
+    axum::Extension(auth): axum::Extension<AuthInfo>,
+) -> ApiResult<Response> {
+    auth.require(Scope::Admin)?;
+    let body = app.0.render_metrics();
+    Ok((
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )],
+        body,
+    )
+        .into_response())
+}

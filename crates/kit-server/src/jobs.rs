@@ -21,26 +21,41 @@ use std::time::Duration;
 /// The kit's jobs for this configuration.
 pub fn builtin<D: ServerApp>(cfg: &Config) -> Vec<Job<D>> {
     let mut jobs = vec![
-        Job::every("reconcile", Duration::from_secs(2), |app: AppState<D>| async move {
-            let before = app.cursor();
-            let seen = app
-                .blocking(|i| Ok(i.store().cursor()?))
-                .await
-                .unwrap_or(before);
-            if seen != before {
-                app.catch_up().await.map_err(|e| anyhow::anyhow!("{e}"))?;
-            }
-            Ok(())
-        }),
-        Job::every("housekeeping", Duration::from_secs(60), |app: AppState<D>| async move {
-            app.blocking(|i| i.housekeeping())
-                .await
-                .map_err(|e| anyhow::anyhow!("{e}"))
-        }),
+        Job::every(
+            "reconcile",
+            Duration::from_secs(2),
+            |app: AppState<D>| async move {
+                let before = app.cursor();
+                let seen = app
+                    .blocking(|i| Ok(i.store().cursor()?))
+                    .await
+                    .unwrap_or(before);
+                if seen != before {
+                    app.catch_up().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+                }
+                Ok(())
+            },
+        ),
+        Job::every(
+            "housekeeping",
+            Duration::from_secs(60),
+            |app: AppState<D>| async move {
+                app.blocking(|i| i.housekeeping())
+                    .await
+                    .map_err(|e| anyhow::anyhow!("{e}"))
+            },
+        ),
     ];
-    let mut outbox = Job::every("outbox", Duration::from_secs(5), |app: AppState<D>| async move {
-        run_outbox(&app).await.map(|_| ()).map_err(|e| anyhow::anyhow!("{e}"))
-    });
+    let mut outbox = Job::every(
+        "outbox",
+        Duration::from_secs(5),
+        |app: AppState<D>| async move {
+            run_outbox(&app)
+                .await
+                .map(|_| ())
+                .map_err(|e| anyhow::anyhow!("{e}"))
+        },
+    );
     outbox.wake_on_outbox = true;
     jobs.push(outbox);
     if !cfg.no_backup {
@@ -97,7 +112,11 @@ pub async fn startup_backup<D: ServerApp>(app: &AppState<D>) {
         .blocking(|i| Ok(backup::backup_is_stale::<D>(i)))
         .await
         .unwrap_or(false);
-    if stale && let Err(e) = app.blocking(|i| backup::run_backup::<D>(i).map(|_| ())).await {
+    if stale
+        && let Err(e) = app
+            .blocking(|i| backup::run_backup::<D>(i).map(|_| ()))
+            .await
+    {
         tracing::warn!(error = %e, "startup backup failed");
     }
 }

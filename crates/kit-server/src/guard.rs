@@ -35,7 +35,13 @@ impl TierLimiter {
         }
     }
 
-    fn charge(&self, token: i64, group: u8, budget: Option<crate::options::Budget>, now: i64) -> Result<(), u64> {
+    fn charge(
+        &self,
+        token: i64,
+        group: u8,
+        budget: Option<crate::options::Budget>,
+        now: i64,
+    ) -> Result<(), u64> {
         let Some(b) = budget else {
             return Ok(());
         };
@@ -48,7 +54,9 @@ impl TierLimiter {
             *e = (now, 0);
         }
         if e.1 >= b.limit {
-            return Err(u64::try_from((b.window_ms - (now - e.0) + 999) / 1000).unwrap_or(1).max(1));
+            return Err(u64::try_from((b.window_ms - (now - e.0) + 999) / 1000)
+                .unwrap_or(1)
+                .max(1));
         }
         e.1 += 1;
         Ok(())

@@ -113,10 +113,9 @@ impl From<kit_store::Error> for ApiError {
     fn from(e: kit_store::Error) -> Self {
         match e {
             kit_store::Error::Confirmation(c) => {
-                let status = StatusCode::from_u16(
-                    kit_oplog::error::builtin_status(c.code()).unwrap_or(409),
-                )
-                .unwrap_or(StatusCode::CONFLICT);
+                let status =
+                    StatusCode::from_u16(kit_oplog::error::builtin_status(c.code()).unwrap_or(409))
+                        .unwrap_or(StatusCode::CONFLICT);
                 Self::new(status, c.code(), c.to_string())
             }
             other => Self::internal(&other),

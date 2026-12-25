@@ -44,7 +44,9 @@ impl RotationPolicy {
 fn parse_name<'a>(name: &'a str, prefix: &str) -> Option<(&'a str, Option<&'a str>)> {
     let rest = name.strip_prefix(prefix)?.strip_prefix('-')?;
     // YYYYMMDD-HHMMSS-mmm[+tag].db[.suffix]
-    let day = rest.get(..8).filter(|d| d.bytes().all(|b| b.is_ascii_digit()))?;
+    let day = rest
+        .get(..8)
+        .filter(|d| d.bytes().all(|b| b.is_ascii_digit()))?;
     let (stem, _ext) = rest.split_once(".db")?;
     let tag = stem.split_once('+').map(|(_, t)| t);
     Some((day, tag))
@@ -52,7 +54,8 @@ fn parse_name<'a>(name: &'a str, prefix: &str) -> Option<(&'a str, Option<&'a st
 
 /// The unit of rotation: the file name up to and including `.db` (so `x.db` and `x.db.age` rotate together).
 fn stem_of(name: &str) -> &str {
-    name.split_once(".db").map_or(name, |(a, _)| &name[..a.len() + 3])
+    name.split_once(".db")
+        .map_or(name, |(a, _)| &name[..a.len() + 3])
 }
 
 /// Apply a [`RotationPolicy`] to the `<prefix>-*` backups in `dir`. Returns `(kept, pruned)` counted in
@@ -73,7 +76,10 @@ pub fn rotate_policy(
     let mut keep: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     let (mut days, mut months): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
     for stem in stems.iter().rev() {
-        let name = files.iter().find(|f| stem_of(f) == *stem).map_or("", String::as_str);
+        let name = files
+            .iter()
+            .find(|f| stem_of(f) == *stem)
+            .map_or("", String::as_str);
         let Some((day, tag)) = parse_name(name, prefix) else {
             continue;
         };
@@ -132,7 +138,13 @@ pub fn backup_file_name_tagged(prefix: &str, now_ms: i64, tag: Option<&str>) -> 
     let tag = tag
         .map(|t| {
             t.chars()
-                .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' })
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' {
+                        c
+                    } else {
+                        '-'
+                    }
+                })
                 .collect::<String>()
         })
         .filter(|t| !t.is_empty())
@@ -173,23 +185,33 @@ pub fn run_backup<D: ServerApp>(inner: &Inner<D>) -> ApiResult<BackupInfo> {
 }
 
 /// [`run_backup`] with a tag in the file name that exempts it from rotation (`period close`, `pre-deploy`).
-pub fn run_backup_tagged<D: ServerApp>(inner: &Inner<D>, tag: Option<&str>) -> ApiResult<BackupInfo> {
+pub fn run_backup_tagged<D: ServerApp>(
+    inner: &Inner<D>,
+    tag: Option<&str>,
+) -> ApiResult<BackupInfo> {
     let dir = inner.config.backup_path();
     let created_at = inner.now();
     let mut path = dir.join(backup_file_name_tagged(D::NAME, created_at, tag));
     let mut bytes = inner.store().backup_verified(&path)?.bytes;
     if let Some(enc) = &inner.options.encryptor {
         let mut out: PathBuf = path.clone().into_os_string().into();
-        let mut name = out.file_name().map(std::ffi::OsString::from).unwrap_or_default();
+        let mut name = out
+            .file_name()
+            .map(std::ffi::OsString::from)
+            .unwrap_or_default();
         name.push(format!(".{}", enc.suffix().trim_start_matches('.')));
         out.set_file_name(name);
         if let Err(e) = enc.encrypt_file(&path, &out) {
             let _ = std::fs::remove_file(&out);
             let _ = std::fs::remove_file(&path);
-            return Err(ApiError::internal(&format!("backup encryption failed: {e}")));
+            return Err(ApiError::internal(&format!(
+                "backup encryption failed: {e}"
+            )));
         }
         std::fs::remove_file(&path).map_err(|e| ApiError::internal(&e))?;
-        bytes = std::fs::metadata(&out).map_err(|e| ApiError::internal(&e))?.len();
+        bytes = std::fs::metadata(&out)
+            .map_err(|e| ApiError::internal(&e))?
+            .len();
         path = out;
     }
     let (kept, pruned) = match &inner.options.rotation {
@@ -197,7 +219,9 @@ pub fn run_backup_tagged<D: ServerApp>(inner: &Inner<D>, tag: Option<&str>) -> A
         None => rotate(&dir, D::NAME, inner.config.backup_keep),
     }
     .map_err(|e| ApiError::internal(&e))?;
-    inner.metrics.inc("kit_backups_total", "Backups written.", &[]);
+    inner
+        .metrics
+        .inc("kit_backups_total", "Backups written.", &[]);
     tracing::info!(path = %path.display(), bytes, kept, pruned, "backup written");
     Ok(BackupInfo {
         path: path.display().to_string(),

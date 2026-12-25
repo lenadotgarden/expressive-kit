@@ -32,7 +32,10 @@ fn label_string(labels: &[(&str, &str)]) -> String {
     let mut parts: Vec<String> = labels
         .iter()
         .map(|(k, v)| {
-            let v = v.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
+            let v = v
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\n', "\\n");
             format!("{k}=\"{v}\"")
         })
         .collect();
@@ -60,7 +63,9 @@ impl Metrics {
     /// Set a gauge.
     pub fn set(&self, name: &str, help: &'static str, labels: &[(&str, &str)], value: f64) {
         let mut g = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        g.kinds.entry(name.to_owned()).or_insert((Kind::Gauge, help));
+        g.kinds
+            .entry(name.to_owned())
+            .or_insert((Kind::Gauge, help));
         g.values
             .insert((name.to_owned(), label_string(labels)), value);
     }
@@ -81,7 +86,11 @@ impl Metrics {
             out.push_str(&format!("# HELP {name} {help}\n"));
             out.push_str(&format!(
                 "# TYPE {name} {}\n",
-                if *kind == Kind::Counter { "counter" } else { "gauge" }
+                if *kind == Kind::Counter {
+                    "counter"
+                } else {
+                    "gauge"
+                }
             ));
             for ((n, labels), v) in &g.values {
                 if n == name {
@@ -104,17 +113,41 @@ mod tests {
     #[test]
     fn counters_gauges_and_labels_render_as_prometheus_text() {
         let m = Metrics::default();
-        m.inc("kit_commands_total", "Commands run.", &[("tier", "draft"), ("outcome", "ok")]);
-        m.inc("kit_commands_total", "Commands run.", &[("outcome", "ok"), ("tier", "draft")]);
-        m.inc("kit_commands_total", "Commands run.", &[("tier", "read"), ("outcome", "err")]);
+        m.inc(
+            "kit_commands_total",
+            "Commands run.",
+            &[("tier", "draft"), ("outcome", "ok")],
+        );
+        m.inc(
+            "kit_commands_total",
+            "Commands run.",
+            &[("outcome", "ok"), ("tier", "draft")],
+        );
+        m.inc(
+            "kit_commands_total",
+            "Commands run.",
+            &[("tier", "read"), ("outcome", "err")],
+        );
         m.set("kit_ops", "Ops in memory.", &[], 12.0);
         m.set("kit_ops", "Ops in memory.", &[], 13.0);
         m.set("kit_ratio", "A ratio.", &[("q", "a\"b")], 0.5);
-        assert_eq!(m.get("kit_commands_total", &[("tier", "draft"), ("outcome", "ok")]), Some(2.0));
+        assert_eq!(
+            m.get(
+                "kit_commands_total",
+                &[("tier", "draft"), ("outcome", "ok")]
+            ),
+            Some(2.0)
+        );
         let t = m.render();
         assert!(t.contains("# TYPE kit_commands_total counter\n"), "{t}");
-        assert!(t.contains("kit_commands_total{outcome=\"ok\",tier=\"draft\"} 2\n"), "{t}");
-        assert!(t.contains("kit_commands_total{outcome=\"err\",tier=\"read\"} 1\n"), "{t}");
+        assert!(
+            t.contains("kit_commands_total{outcome=\"ok\",tier=\"draft\"} 2\n"),
+            "{t}"
+        );
+        assert!(
+            t.contains("kit_commands_total{outcome=\"err\",tier=\"read\"} 1\n"),
+            "{t}"
+        );
         assert!(t.contains("# TYPE kit_ops gauge\nkit_ops 13\n"), "{t}");
         assert!(t.contains("kit_ratio{q=\"a\\\"b\"} 0.5\n"), "{t}");
     }

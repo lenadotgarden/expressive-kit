@@ -34,7 +34,8 @@ pub use log::{Applied, Checkpoint, OpLog};
 pub use lww::{Lww, LwwMap};
 pub use op::{OP_VERSION, Op, OpClass, OpPayload, OpWire, RawPayload, Seal, double_option};
 pub use seal::{
-    ChainHead, ChainReport, GENESIS_HASH, canonical_json, link_hash, verify_chain, verify_chain_from,
+    ChainHead, ChainReport, GENESIS_HASH, canonical_json, link_hash, verify_chain,
+    verify_chain_from,
 };
 pub use tombstone::Tombstones;
 pub use undo::Undo;
