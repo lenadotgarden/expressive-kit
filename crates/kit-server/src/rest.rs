@@ -5,11 +5,10 @@
 //! persistence are identical for REST, MCP and the aliases. A command flagged `needs_confirmation` needs the
 //! header `X-Confirm: true`.
 
-use crate::domain::{Alias, ServerApp, Verb};
 use crate::api::parse_body;
 use crate::app::{AppState, Executed};
-use kit_registry::CommandMeta;
 use crate::auth::AuthInfo;
+use crate::domain::{Alias, ServerApp, Verb};
 use crate::error::{ApiError, ApiResult};
 use axum::Json;
 use axum::body::Bytes;
@@ -17,6 +16,7 @@ use axum::extract::{Path, Query, RawPathParams, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{MethodRouter, delete, get, patch, post, put};
 use axum::{Extension, Router};
+use kit_registry::CommandMeta;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -114,7 +114,10 @@ pub async fn command_post<D: ServerApp>(
     let input = parse_body(&body)?;
     let key = idempotency_key(&headers)?;
     let confirmed = confirmed(&headers);
-    Ok(Json(app.execute_with(&auth, &name, input, key, confirmed).await?))
+    Ok(Json(
+        app.execute_with(&auth, &name, input, key, confirmed)
+            .await?,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]

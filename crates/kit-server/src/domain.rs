@@ -160,7 +160,11 @@ pub trait ServerApp: Send + Sync + 'static {
 
     /// Notifications that are due for one subscription now. Called once per device per scheduler pass;
     /// the server sends each `(id)` at most once per device. Default: none.
-    fn due_notifications(_log: &OpLog<Self::Domain>, _prefs: &Value, _now: &LocalNow) -> Vec<Notification> {
+    fn due_notifications(
+        _log: &OpLog<Self::Domain>,
+        _prefs: &Value,
+        _now: &LocalNow,
+    ) -> Vec<Notification> {
         Vec::new()
     }
 }

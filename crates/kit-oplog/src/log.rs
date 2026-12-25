@@ -80,7 +80,10 @@ impl<D: Domain> OpLog<D> {
 
     /// Fold a set of ops of the given origin (order of drafts does not matter; sealed ops are
     /// applied in chain order regardless of their position in `ops`).
-    pub fn from_ops<I: IntoIterator<Item = Op<D::Payload>>>(ops: I, origin: Origin) -> Result<Self> {
+    pub fn from_ops<I: IntoIterator<Item = Op<D::Payload>>>(
+        ops: I,
+        origin: Origin,
+    ) -> Result<Self> {
         let mut log = OpLog::new();
         let (mut sealed, drafts): (Vec<_>, Vec<_>) = ops
             .into_iter()

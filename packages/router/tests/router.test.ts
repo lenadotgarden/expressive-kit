@@ -16,7 +16,13 @@ import {
 } from '../src';
 
 const stub = screen(async () => ({ default: () => {} }));
-const R = (name: string, path: string, level: RouteDef['level'], section: string, more: Partial<RouteDef> = {}): RouteDef => ({
+const R = (
+  name: string,
+  path: string,
+  level: RouteDef['level'],
+  section: string,
+  more: Partial<RouteDef> = {},
+): RouteDef => ({
   name,
   path,
   titleKey: name,

@@ -7,14 +7,21 @@
   "svelte": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
-    ".": { "types": "./src/index.ts", "svelte": "./src/index.ts", "default": "./src/index.ts" }
+    ".": {
+      "types": "./src/index.ts",
+      "svelte": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
   },
   "sideEffects": false,
   "scripts": {
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run"
   },
-  "peerDependencies": { "@kit/ui": "*", "svelte": "^5.46.4" },
+  "peerDependencies": {
+    "@kit/ui": "*",
+    "svelte": "^5.46.4"
+  },
   "devDependencies": {
     "@kit/ui": "*",
     "@sveltejs/vite-plugin-svelte": "7.3.3",

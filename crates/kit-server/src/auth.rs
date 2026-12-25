@@ -1,7 +1,7 @@
 //! Bearer-token authentication and scope checks.
 
-use crate::domain::ServerApp;
 use crate::app::AppState;
+use crate::domain::ServerApp;
 use crate::error::{ApiError, ApiResult};
 use crate::guard::client_ip;
 use axum::extract::{ConnectInfo, Request, State};
@@ -91,7 +91,11 @@ pub async fn authenticate<D: ServerApp>(app: &AppState<D>, secret: &str) -> ApiR
 ///
 /// Failed attempts are counted per client address (see [`crate::guard::AuthGuard`]); an address
 /// over the limit is answered `429` before any token is looked up.
-pub async fn require_auth<D: ServerApp>(State(app): State<AppState<D>>, mut req: Request, next: Next) -> Response {
+pub async fn require_auth<D: ServerApp>(
+    State(app): State<AppState<D>>,
+    mut req: Request,
+    next: Next,
+) -> Response {
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()

@@ -43,11 +43,7 @@ pub trait Domain: Sized + 'static {
 
     /// Semantic checks run by [`OpLog::ingest`] before an op is accepted (not on replay). Must not
     /// require that referenced entities already exist: ops can arrive in any order.
-    fn validate(
-        _log: &OpLog<Self>,
-        _op: &Op<Self::Payload>,
-        _origin: Origin,
-    ) -> Result<()> {
+    fn validate(_log: &OpLog<Self>, _op: &Op<Self::Payload>, _origin: Origin) -> Result<()> {
         Ok(())
     }
 

@@ -1,6 +1,6 @@
 import type { Engine } from './engine';
-import type { OpWire } from './types';
 import type { RemoteOp } from './store';
+import type { OpWire } from './types';
 
 /** Wire contract with kit-server (`docs/research/tech.md` section 4). */
 export interface PushResponse {

@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import type { CommandMap } from '../../../examples/counter/web/src/generated/types';
 import { Engine, type EngineOptions } from '../src/engine';
 import { MemoryOpStore } from '../src/store';
-import type { CommandMap } from '../../../examples/counter/web/src/generated/types';
 
 /** The counter example compiled to WASM (`npm run wasm -w @kit/example-counter-web`). */
-const wasmBytes = readFileSync(resolve(import.meta.dirname, '../../../examples/counter/web/wasm/counter_wasm_bg.wasm'));
+const wasmBytes = readFileSync(
+  resolve(import.meta.dirname, '../../../examples/counter/web/wasm/counter_wasm_bg.wasm'),
+);
 
 /** 2026-12-19 12:00 UTC */
 export const NOON = 1_797_681_600_000;

@@ -56,12 +56,11 @@ impl<K: Ord, T> Default for LwwMap<K, T> {
 impl<K: Ord, T> LwwMap<K, T> {
     /// Offer a write for `key`. Returns whether it won.
     pub fn set(&mut self, key: K, stamp: Hlc, value: T) -> bool {
-        match self.map.get_mut(&key) {
-            Some(r) => r.set(stamp, value),
-            None => {
-                self.map.insert(key, Lww::new(stamp, value));
-                true
-            }
+        if let Some(r) = self.map.get_mut(&key) {
+            r.set(stamp, value)
+        } else {
+            self.map.insert(key, Lww::new(stamp, value));
+            true
         }
     }
 
@@ -105,14 +104,18 @@ mod tests {
             (Hlc::new(4, 9, b), "z"),
         ];
         let mut fwd = LwwMap::<&str, &str>::default();
-        writes.iter().for_each(|(h, v)| {
+        for (h, v) in &writes {
             fwd.set("k", *h, *v);
-        });
+        }
         let mut rev = LwwMap::<&str, &str>::default();
-        writes.iter().rev().for_each(|(h, v)| {
+        for (h, v) in writes.iter().rev() {
             rev.set("k", *h, *v);
-        });
+        }
         assert_eq!(fwd, rev);
-        assert_eq!(fwd.get(&"k"), Some(&"y"), "same millisecond: device breaks the tie");
+        assert_eq!(
+            fwd.get(&"k"),
+            Some(&"y"),
+            "same millisecond: device breaks the tie"
+        );
     }
 }

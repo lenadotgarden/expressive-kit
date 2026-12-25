@@ -1,0 +1,30 @@
+{
+  "name": "@kit/tokens",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Design token generator: M3 Expressive colour roles from one seed colour, shapes, type scale and motion springs, as CSS and JSON",
+  "bin": {
+    "kit-tokens": "./scripts/generate.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "generate": "node scripts/generate.mjs",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "@kit/ui": "*"
+  },
+  "devDependencies": {
+    "@kit/ui": "*",
+    "@types/node": "^26.6.12",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}

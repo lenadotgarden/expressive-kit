@@ -108,7 +108,11 @@ fn governor_error(e: GovernorError) -> Response {
 /// Reject requests whose `Host` is not allow-listed (`<PREFIX>_ALLOWED_HOSTS`, DNS rebinding) and,
 /// on the MCP endpoint, requests whose `Origin` is neither this server nor a configured origin
 /// (MCP streamable HTTP transport security: servers MUST validate `Origin`).
-async fn host_origin_guard<D: ServerApp>(State(app): State<AppState<D>>, req: Request, next: Next) -> Response {
+async fn host_origin_guard<D: ServerApp>(
+    State(app): State<AppState<D>>,
+    req: Request,
+    next: Next,
+) -> Response {
     let cfg = &app.0.config;
     let host = req
         .headers()
@@ -263,7 +267,10 @@ pub fn build_router<D: ServerApp>(app: AppState<D>) -> Router {
 }
 
 /// [`build_router`] with the app's compiled-in web files (see [`web::Assets::from_rust_embed`]).
-pub fn build_router_with<D: ServerApp>(app: AppState<D>, embedded: Option<web::EmbeddedGet>) -> Router {
+pub fn build_router_with<D: ServerApp>(
+    app: AppState<D>,
+    embedded: Option<web::EmbeddedGet>,
+) -> Router {
     let cfg = app.0.config.clone();
     let spec = Arc::new(openapi::build::<D>(&app.0.catalog));
 

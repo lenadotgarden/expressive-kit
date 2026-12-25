@@ -2,5 +2,8 @@
 //! Run: `cargo run -q -p counter-domain --example schemas --features schemars`.
 
 fn main() {
-    println!("{}", kit_registry::schema_document::<counter_domain::Counter>());
+    println!(
+        "{}",
+        kit_registry::schema_document::<counter_domain::Counter>()
+    );
 }

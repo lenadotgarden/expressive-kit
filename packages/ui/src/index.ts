@@ -47,19 +47,6 @@ export { type HapticKind, haptic, haptics, setHapticsBackend } from './haptics';
 export { default as Icon } from './icons/Icon.svelte';
 export { ICON_NAMES, type IconName } from './icons/names';
 export { DEFAULT_UI_LABELS, setUiLabels, type UiLabels, uiLabels } from './labels.svelte';
-export { type Bar, default as BarChart } from './viz/BarChart.svelte';
-export { default as ColorSwatch } from './viz/ColorSwatch.svelte';
-export { type LogCell, logCalendarCells, monthOf, shiftMonth } from './viz/calendar-cells';
-export { burst, burstPlan, type FloatChipOptions, floatChip, floatPlan } from './viz/celebrate';
-export { default as DotProgress } from './viz/DotProgress.svelte';
-// data visualisation and generic composites
-export { default as Heatmap } from './viz/Heatmap.svelte';
-export { default as LogCalendar } from './viz/LogCalendar.svelte';
-export { DEFAULT_LADDER, heatLevel, heatmapGrid, nextMilestone, sinceShort, sparkPath } from './viz/logic';
-export { default as SettingsGroup } from './viz/SettingsGroup.svelte';
-export { default as ShapePicker, type ShapePickerItem } from './viz/ShapePicker.svelte';
-export { default as Sparkline } from './viz/Sparkline.svelte';
-export { default as StatTile } from './viz/StatTile.svelte';
 export { coverRadius, magnetic, press, ripple, sparkPattern, stagger, staggerDelays } from './motion/actions';
 export {
   initMotion,
@@ -95,3 +82,16 @@ export {
 } from './tokens/theme';
 export { initTheme, rethemeAnimated, theme } from './tokens/theme.svelte';
 export * from './tokens/type';
+export { type Bar, default as BarChart } from './viz/BarChart.svelte';
+export { default as ColorSwatch } from './viz/ColorSwatch.svelte';
+export { type LogCell, logCalendarCells, monthOf, shiftMonth } from './viz/calendar-cells';
+export { burst, burstPlan, type FloatChipOptions, floatChip, floatPlan } from './viz/celebrate';
+export { default as DotProgress } from './viz/DotProgress.svelte';
+// data visualisation and generic composites
+export { default as Heatmap } from './viz/Heatmap.svelte';
+export { default as LogCalendar } from './viz/LogCalendar.svelte';
+export { DEFAULT_LADDER, heatLevel, heatmapGrid, nextMilestone, sinceShort, sparkPath } from './viz/logic';
+export { default as SettingsGroup } from './viz/SettingsGroup.svelte';
+export { default as ShapePicker, type ShapePickerItem } from './viz/ShapePicker.svelte';
+export { default as Sparkline } from './viz/Sparkline.svelte';
+export { default as StatTile } from './viz/StatTile.svelte';

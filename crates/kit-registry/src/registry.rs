@@ -7,7 +7,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 /// Access level required by a command. `Read < Write < Admin`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, serde::Deserialize,
+)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
@@ -208,8 +210,7 @@ pub fn schema_of<T>() -> Value {
 }
 
 /// Typed handler signature used by [`commands!`](crate::commands).
-pub type Typed<D, C, I, O> =
-    fn(&OpLog<D>, &C, I) -> Result<(Vec<Op<<D as Domain>::Payload>>, O)>;
+pub type Typed<D, C, I, O> = fn(&OpLog<D>, &C, I) -> Result<(Vec<Op<<D as Domain>::Payload>>, O)>;
 
 /// Decode the input (`null` becomes `{}`), run the typed handler, encode the output.
 pub fn run<D: Domain, C, I: DeserializeOwned, O: Serialize>(

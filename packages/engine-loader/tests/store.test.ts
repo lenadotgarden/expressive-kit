@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import type { OpWire } from '../src/types';
 import { DB_VERSION, IdbOpStore, MemoryOpStore, type OpStore } from '../src/store';
+import type { OpWire } from '../src/types';
 
 const op = (n: number): OpWire => ({
   id: `0190aaaa-0000-7000-8000-${n.toString(16).padStart(12, '0')}`,

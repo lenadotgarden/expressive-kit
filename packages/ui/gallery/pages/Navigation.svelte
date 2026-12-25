@@ -27,9 +27,9 @@
 
 <div class="g-page">
   <Section title="Tabs" note="Primary (icon over label, 4 px indicator) and secondary. The indicator slides on the default spatial spring; arrows, Home and End move between tabs.">
-    <Tabs items={tabs} bind:value={tab} label="Areas" idPrefix="a" panels />
+    <Tabs items={tabs} bind:value={tab} label="Sections" idPrefix="a" panels />
     <div id="a-panel-{tab}" role="tabpanel" aria-labelledby="a-tab-{tab}" class="panel">Panel: {tab}</div>
-    <Tabs items={tabs.slice(0, 3)} bind:value={tab2} variant="secondary" label="Areas secondary" idPrefix="b" />
+    <Tabs items={tabs.slice(0, 3)} bind:value={tab2} variant="secondary" label="Sections secondary" idPrefix="b" />
   </Section>
 
   <Section title="Navigation bar" note="Phone bottom bar. The active pill grows from a dot, the icon fills, pressing squares the pill.">

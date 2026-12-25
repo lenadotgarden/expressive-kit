@@ -17,6 +17,10 @@
     "./vite-plugin": {
       "types": "./src/vite-plugin.ts",
       "default": "./src/vite-plugin.ts"
+    },
+    "./tokens": {
+      "types": "./src/tokens.ts",
+      "default": "./src/tokens.ts"
     }
   },
   "sideEffects": [

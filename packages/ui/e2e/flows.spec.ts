@@ -90,7 +90,6 @@ test('full motion keeps the expressive overshoot in the tokens', async ({ page }
   expect(Math.max(...nums)).toBeGreaterThan(1.05);
 });
 
-
 test('dialog: opens modal, traps focus, Escape closes and returns', async ({ page }) => {
   await page.goto('/#/overlays');
   await page.waitForSelector('main .g-page');

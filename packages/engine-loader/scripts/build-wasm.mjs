@@ -11,7 +11,6 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 
 const arg = (name, def) => {
@@ -19,11 +18,16 @@ const arg = (name, def) => {
   return i > 0 ? process.argv[i + 1] : def;
 };
 const crate = arg('crate');
-if (!crate) throw new Error('usage: build-wasm.mjs --crate <wasm crate> --out <dir> [--root <dir>] [--budget-gz N]');
+if (!crate)
+  throw new Error('usage: build-wasm.mjs --crate <wasm crate> --out <dir> [--root <dir>] [--budget-gz N]');
 const name = crate.replaceAll('-', '_');
 const findRoot = (dir) => {
   for (let d = dir; d !== dirname(d); d = dirname(d)) {
-    if (existsSync(join(d, 'Cargo.toml')) && /^\[workspace\]/m.test(readFileSync(join(d, 'Cargo.toml'), 'utf8'))) return d;
+    if (
+      existsSync(join(d, 'Cargo.toml')) &&
+      /^\[workspace\]/m.test(readFileSync(join(d, 'Cargo.toml'), 'utf8'))
+    )
+      return d;
   }
   throw new Error('no cargo workspace found above ' + dir);
 };
@@ -49,15 +53,7 @@ if (got.error || (wanted && !got.stdout.includes(wanted))) {
   throw new Error(`wasm-bindgen CLI ${wanted} required, found: ${got.error ? 'none' : got.stdout.trim()}`);
 }
 
-run('cargo', [
-  'build',
-  '-p',
-  crate,
-  '--target',
-  'wasm32-unknown-unknown',
-  '--profile',
-  'wasm-release',
-]);
+run('cargo', ['build', '-p', crate, '--target', 'wasm32-unknown-unknown', '--profile', 'wasm-release']);
 const target = process.env.CARGO_TARGET_DIR ?? join(root, '.target');
 const input = join(target, `wasm32-unknown-unknown/wasm-release/${name}.wasm`);
 
@@ -91,9 +87,7 @@ const report = {
   budget_gzip: BUDGET_GZ,
 };
 writeFileSync(join(outDir, 'size.json'), `${JSON.stringify(report, null, 2)}\n`);
-console.log(
-  `${name}_bg.wasm raw ${raw.length} B, gzip ${gz} B, brotli ${br} B (budget gzip ${BUDGET_GZ} B)`,
-);
+console.log(`${name}_bg.wasm raw ${raw.length} B, gzip ${gz} B, brotli ${br} B (budget gzip ${BUDGET_GZ} B)`);
 console.log(`${name}.js raw ${glue.length} B, gzip ${report.glue_gzip} B`);
 if (statSync(wasm).size === 0) throw new Error('empty wasm');
 if (gz > BUDGET_GZ) {

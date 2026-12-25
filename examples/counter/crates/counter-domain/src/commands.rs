@@ -1,7 +1,12 @@
 //! The command table: one entry per capability. REST, OpenAPI, MCP and WASM are generated from it.
+// every command function has the registry signature `-> Result<(ops, output)>` even when it cannot fail
+#![allow(clippy::unnecessary_wraps)]
 
 use crate::Counter;
-use crate::ops::{ClosedCounter, CounterCreate, CounterDelete, CounterIncr, CounterOp, CounterRename, PeriodClose, Void};
+use crate::ops::{
+    ClosedCounter, CounterCreate, CounterDelete, CounterIncr, CounterOp, CounterRename,
+    PeriodClose, Void,
+};
 use crate::state::{self, CounterView};
 use kit_hlc::{CivilDate, Id, date::local_date};
 use kit_oplog::{CoreError, Op, OpLog, Result};
@@ -148,28 +153,46 @@ fn check_name(name: &str) -> Result<String> {
     Ok(n.to_owned())
 }
 
-fn require<'a>(log: &'a OpLog<Counter>, id: &Id) -> Result<state::CounterView> {
+fn require(log: &OpLog<Counter>, id: &Id) -> Result<state::CounterView> {
     state::view(log)
         .into_iter()
         .find(|v| v.id == *id)
         .ok_or_else(|| CoreError::not_found("counter", id))
-        .map(|v| {
-            let _ = log;
-            v
-        })
 }
 
-fn counter_create(_l: &OpLog<Counter>, c: &Ctx, i: NameIn) -> Result<(Vec<Op<CounterOp>>, CounterCard)> {
+fn counter_create(
+    _l: &OpLog<Counter>,
+    c: &Ctx,
+    i: NameIn,
+) -> Result<(Vec<Op<CounterOp>>, CounterCard)> {
     let name = check_name(&i.name)?;
     let id = c.new_id();
-    let op = c.op(CounterOp::Create(CounterCreate { id, name: name.clone() }));
-    Ok((vec![op], CounterCard { id, name, total: 0, increments: 0 }))
+    let op = c.op(CounterOp::Create(CounterCreate {
+        id,
+        name: name.clone(),
+    }));
+    Ok((
+        vec![op],
+        CounterCard {
+            id,
+            name,
+            total: 0,
+            increments: 0,
+        },
+    ))
 }
 
-fn counter_rename(l: &OpLog<Counter>, c: &Ctx, i: RenameIn) -> Result<(Vec<Op<CounterOp>>, CounterCard)> {
+fn counter_rename(
+    l: &OpLog<Counter>,
+    c: &Ctx,
+    i: RenameIn,
+) -> Result<(Vec<Op<CounterOp>>, CounterCard)> {
     let name = check_name(&i.name)?;
     let mut cur = require(l, &i.counter_id)?;
-    let op = c.op(CounterOp::Rename(CounterRename { id: i.counter_id, name: name.clone() }));
+    let op = c.op(CounterOp::Rename(CounterRename {
+        id: i.counter_id,
+        name: name.clone(),
+    }));
     cur.name = name;
     Ok((vec![op], card(&cur)))
 }
@@ -177,26 +200,56 @@ fn counter_rename(l: &OpLog<Counter>, c: &Ctx, i: RenameIn) -> Result<(Vec<Op<Co
 fn counter_incr(l: &OpLog<Counter>, c: &Ctx, i: IncrIn) -> Result<(Vec<Op<CounterOp>>, IncrOut)> {
     let by = i.by.unwrap_or(1);
     if by == 0 || by.unsigned_abs() > 1_000_000 {
-        return Err(CoreError::invalid("by", "must be a non-zero amount within +-1000000"));
+        return Err(CoreError::invalid(
+            "by",
+            "must be a non-zero amount within +-1000000",
+        ));
     }
     let mut cur = require(l, &i.counter_id)?;
-    let op = c.op(CounterOp::Incr(CounterIncr { counter_id: i.counter_id, by }));
+    let op = c.op(CounterOp::Incr(CounterIncr {
+        counter_id: i.counter_id,
+        by,
+    }));
     cur.total += by;
     cur.increments += 1;
-    Ok((vec![op.clone()], IncrOut { op_id: op.id, counter: card(&cur) }))
+    Ok((
+        vec![op.clone()],
+        IncrOut {
+            op_id: op.id,
+            counter: card(&cur),
+        },
+    ))
 }
 
-fn counter_list(l: &OpLog<Counter>, _c: &Ctx, _i: EmptyIn) -> Result<(Vec<Op<CounterOp>>, ListOut)> {
+fn counter_list(
+    l: &OpLog<Counter>,
+    _c: &Ctx,
+    _i: EmptyIn,
+) -> Result<(Vec<Op<CounterOp>>, ListOut)> {
     let counters: Vec<CounterCard> = state::view(l).iter().map(card).collect();
     let grand_total = counters.iter().map(|c| c.total).sum();
-    Ok((vec![], ListOut { counters, grand_total }))
+    Ok((
+        vec![],
+        ListOut {
+            counters,
+            grand_total,
+        },
+    ))
 }
 
-fn counter_get(l: &OpLog<Counter>, _c: &Ctx, i: CounterRef) -> Result<(Vec<Op<CounterOp>>, CounterCard)> {
+fn counter_get(
+    l: &OpLog<Counter>,
+    _c: &Ctx,
+    i: CounterRef,
+) -> Result<(Vec<Op<CounterOp>>, CounterCard)> {
     Ok((vec![], card(&require(l, &i.counter_id)?)))
 }
 
-fn counter_undo(l: &OpLog<Counter>, c: &Ctx, i: CounterRef) -> Result<(Vec<Op<CounterOp>>, UndoOut)> {
+fn counter_undo(
+    l: &OpLog<Counter>,
+    c: &Ctx,
+    i: CounterRef,
+) -> Result<(Vec<Op<CounterOp>>, UndoOut)> {
     require(l, &i.counter_id)?;
     let last = l
         .state()
@@ -208,30 +261,60 @@ fn counter_undo(l: &OpLog<Counter>, c: &Ctx, i: CounterRef) -> Result<(Vec<Op<Co
     match last {
         Some(target) => Ok((
             vec![c.op(CounterOp::Void(Void { target }))],
-            UndoOut { undone: Some(target) },
+            UndoOut {
+                undone: Some(target),
+            },
         )),
         None => Ok((vec![], UndoOut { undone: None })),
     }
 }
 
-fn counter_delete(l: &OpLog<Counter>, c: &Ctx, i: CounterRef) -> Result<(Vec<Op<CounterOp>>, DeleteOut)> {
+fn counter_delete(
+    l: &OpLog<Counter>,
+    c: &Ctx,
+    i: CounterRef,
+) -> Result<(Vec<Op<CounterOp>>, DeleteOut)> {
     if state::is_deleted(l, &i.counter_id) {
-        return Ok((vec![], DeleteOut { ok: true, op_id: None }));
+        return Ok((
+            vec![],
+            DeleteOut {
+                ok: true,
+                op_id: None,
+            },
+        ));
     }
     require(l, &i.counter_id)?;
     let op = c.op(CounterOp::Delete(CounterDelete { id: i.counter_id }));
-    Ok((vec![op.clone()], DeleteOut { ok: true, op_id: Some(op.id) }))
+    Ok((
+        vec![op.clone()],
+        DeleteOut {
+            ok: true,
+            op_id: Some(op.id),
+        },
+    ))
 }
 
-fn period_close(l: &OpLog<Counter>, c: &Ctx, i: CloseIn) -> Result<(Vec<Op<CounterOp>>, PeriodCard)> {
+fn period_close(
+    l: &OpLog<Counter>,
+    c: &Ctx,
+    i: CloseIn,
+) -> Result<(Vec<Op<CounterOp>>, PeriodCard)> {
     let label = check_name(&i.label)?;
     let views = state::view(l);
     let counters: Vec<ClosedCounter> = views
         .iter()
-        .map(|v| ClosedCounter { id: v.id, name: v.name.clone(), total: v.total })
+        .map(|v| ClosedCounter {
+            id: v.id,
+            name: v.name.clone(),
+            total: v.total,
+        })
         .collect();
     let grand_total = counters.iter().map(|c| c.total).sum();
-    let op = c.op(CounterOp::PeriodClose(PeriodClose { label: label.clone(), grand_total, counters }));
+    let op = c.op(CounterOp::PeriodClose(PeriodClose {
+        label: label.clone(),
+        grand_total,
+        counters,
+    }));
     // the server seals it (seq/hash are assigned there); the preview carries the position it will get
     let head = l.chain_head();
     Ok((
@@ -246,7 +329,11 @@ fn period_close(l: &OpLog<Counter>, c: &Ctx, i: CloseIn) -> Result<(Vec<Op<Count
     ))
 }
 
-fn period_list(l: &OpLog<Counter>, _c: &Ctx, _i: EmptyIn) -> Result<(Vec<Op<CounterOp>>, PeriodsOut)> {
+fn period_list(
+    l: &OpLog<Counter>,
+    _c: &Ctx,
+    _i: EmptyIn,
+) -> Result<(Vec<Op<CounterOp>>, PeriodsOut)> {
     let mut periods: Vec<PeriodCard> = l
         .ops()
         .filter_map(|o| match (&o.kind, &o.seal) {
@@ -264,11 +351,20 @@ fn period_list(l: &OpLog<Counter>, _c: &Ctx, _i: EmptyIn) -> Result<(Vec<Op<Coun
     Ok((vec![], PeriodsOut { periods }))
 }
 
-fn ledger_verify(l: &OpLog<Counter>, _c: &Ctx, _i: EmptyIn) -> Result<(Vec<Op<CounterOp>>, VerifyOut)> {
+fn ledger_verify(
+    l: &OpLog<Counter>,
+    _c: &Ctx,
+    _i: EmptyIn,
+) -> Result<(Vec<Op<CounterOp>>, VerifyOut)> {
     Ok((
         vec![],
         match kit_oplog::verify_chain(l.ops()) {
-            Ok(r) => VerifyOut { ok: true, len: r.len, head: r.head.hash, error: None },
+            Ok(r) => VerifyOut {
+                ok: true,
+                len: r.len,
+                head: r.head.hash,
+                error: None,
+            },
             Err(e) => VerifyOut {
                 ok: false,
                 len: 0,

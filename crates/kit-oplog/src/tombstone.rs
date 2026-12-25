@@ -86,9 +86,13 @@ mod tests {
     fn order_of_recording_does_not_matter() {
         let pairs = [(i(2), i(1)), (i(3), i(2)), (i(4), i(3))];
         let mut a = Tombstones::default();
-        pairs.iter().for_each(|(v, t)| a.record(*v, *t));
+        for (v, t) in &pairs {
+            a.record(*v, *t);
+        }
         let mut b = Tombstones::default();
-        pairs.iter().rev().for_each(|(v, t)| b.record(*v, *t));
+        for (v, t) in pairs.iter().rev() {
+            b.record(*v, *t);
+        }
         assert_eq!(a, b);
         assert_eq!(a.is_voided(&i(1)), b.is_voided(&i(1)));
     }

@@ -15,11 +15,11 @@ import Switch from '../src/components/Switch.svelte';
 import Tabs from '../src/components/Tabs.svelte';
 import TextField from '../src/components/TextField.svelte';
 import { toast, toasts } from '../src/components/toast.svelte';
-import ShapePicker from '../src/viz/ShapePicker.svelte';
 import { MIN_PRESS_MS, press, ripple } from '../src/motion/actions';
 import { initMotion, motion } from '../src/motion/settings.svelte';
 import { springToLinear } from '../src/motion/spring';
 import ShapeMorph from '../src/shapes/ShapeMorph.svelte';
+import ShapePicker from '../src/viz/ShapePicker.svelte';
 
 type AnyProps = Record<string, unknown>;
 const live: Array<() => void> = [];
@@ -453,4 +453,3 @@ describe('ShapePicker', () => {
     expect(onchange).toHaveBeenCalledWith('c');
   });
 });
-

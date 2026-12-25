@@ -23,7 +23,9 @@ pub use wasm_bindgen;
 #[macro_export]
 macro_rules! export_engine {
     ($dom:ty) => {
-        fn __kit_js_err(e: &$crate::kit_registry::engine::ApiError) -> $crate::wasm_bindgen::JsError {
+        fn __kit_js_err(
+            e: &$crate::kit_registry::engine::ApiError,
+        ) -> $crate::wasm_bindgen::JsError {
             $crate::wasm_bindgen::JsError::new(&e.to_json())
         }
 

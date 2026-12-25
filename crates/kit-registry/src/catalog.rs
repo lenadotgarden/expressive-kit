@@ -160,7 +160,11 @@ mod tests {
         assert_eq!(s["properties"]["c"]["items"], json!({}));
         assert_eq!(s["properties"]["d"], json!({"not": {}}));
         assert_eq!(s["$defs"]["X"], json!({}));
-        assert_eq!(s["additionalProperties"], json!(true), "additionalProperties may stay boolean");
+        assert_eq!(
+            s["additionalProperties"],
+            json!(true),
+            "additionalProperties may stay boolean"
+        );
         assert_eq!(s["anyOf"][0], json!({}));
         let mut u = json!({"type": "integer", "format": "uint32"});
         normalize_schema(&mut u);

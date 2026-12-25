@@ -7,9 +7,9 @@
 //! Commands flagged `needs_confirmation` get an extra boolean argument `confirm`; without `confirm: true` the
 //! tool answers `confirmation_required` and does nothing. The flag is stripped before dispatch.
 
-use crate::domain::{Payload, ServerApp};
 use crate::app::{AppState, CommandMeta};
 use crate::auth::AuthInfo;
+use crate::domain::ServerApp;
 use crate::error::ApiError;
 use rmcp::ErrorData as McpError;
 use rmcp::RoleServer;
@@ -141,7 +141,10 @@ impl<D: ServerApp> ServerHandler for KitMcp<D> {
     ) -> Result<CallToolResponse, McpError> {
         let auth = auth_of(&c)?;
         let mut args = r.arguments.unwrap_or_default();
-        let confirmed = args.remove("confirm").and_then(|v| v.as_bool()).unwrap_or(false);
+        let confirmed = args
+            .remove("confirm")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let args = Value::Object(args);
         match self
             .app
@@ -224,14 +227,18 @@ impl<D: ServerApp> ServerHandler for KitMcp<D> {
                 None,
             ));
         };
-        Ok(GetPromptResult::new(vec![PromptMessage::new_text(Role::User, p.text)])
-            .with_description(p.description)
-            .into())
+        Ok(
+            GetPromptResult::new(vec![PromptMessage::new_text(Role::User, p.text)])
+                .with_description(p.description)
+                .into(),
+        )
     }
 }
 
 /// Build the MCP service to mount at `/mcp`.
-pub fn service<D: ServerApp>(app: AppState<D>) -> StreamableHttpService<KitMcp<D>, LocalSessionManager> {
+pub fn service<D: ServerApp>(
+    app: AppState<D>,
+) -> StreamableHttpService<KitMcp<D>, LocalSessionManager> {
     StreamableHttpService::new(
         move || Ok(KitMcp { app: app.clone() }),
         LocalSessionManager::default().into(),

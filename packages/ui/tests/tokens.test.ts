@@ -123,7 +123,7 @@ describe('colour pipeline', () => {
 });
 
 describe('theme css', () => {
-  it('emits light and dark blocks with colour-scheme, roles and areas', () => {
+  it('emits light and dark blocks with colour-scheme, roles and accents', () => {
     const css = themeCss();
     expect(css).toContain(':root[data-theme=light]{color-scheme:light;');
     expect(css).toContain(':root[data-theme=dark]{color-scheme:dark;');

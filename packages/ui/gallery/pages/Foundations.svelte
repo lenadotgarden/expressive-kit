@@ -24,7 +24,7 @@
   const OWNER: Record<string, string> = { onSurfaceVariant: 'surfaceContainerHighest', inversePrimary: 'inverseSurface' };
   const readable = (bg: string) => (contrastRatio(bg, scheme.onSurface) >= contrastRatio(bg, scheme.surface) ? scheme.onSurface : scheme.surface);
 
-  const areas = $derived(DEFAULT_ACCENTS.map((a) => ({ ...a, ...accentColors(a.hex, theme.seed, theme.dark) })));
+  const accents = $derived(DEFAULT_ACCENTS.map((a) => ({ ...a, ...accentColors(a.hex, theme.seed, theme.dark) })));
 
   const typeRoles = Object.entries(TYPE_SCALE);
 
@@ -63,9 +63,9 @@
         </div>
       {/each}
       <div class="grp">
-        <h3 class="type-label-large-emph">Areas (harmonised to the seed)</h3>
+        <h3 class="type-label-large-emph">Accents (harmonised to the seed)</h3>
         <div class="sw">
-          {#each areas as a}
+          {#each accents as a}
             <div class="chipc" style:background={a.container} style:color={a.onContainer}>
               <span class="dot" style:background={a.accent}></span>
               <span class="n">{a.id}</span><span class="h">{a.accent}</span>

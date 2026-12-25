@@ -99,6 +99,7 @@ pub struct NotificationsDue {
 }
 
 #[derive(Debug, Deserialize)]
+/// `DELETE /api/v1/push/subscription` query: which subscription to forget.
 pub struct EndpointQuery {
     endpoint: String,
 }
@@ -318,8 +319,9 @@ pub async fn due<D: ServerApp>(
 ) -> ApiResult<Json<NotificationsDue>> {
     auth.require(Scope::Read)?;
     let prefs: Value = match q.prefs {
-        Some(t) => serde_json::from_str(&t)
-            .map_err(|e| ApiError::bad_request("invalid_json", format!("prefs is not JSON: {e}")))?,
+        Some(t) => serde_json::from_str(&t).map_err(|e| {
+            ApiError::bad_request("invalid_json", format!("prefs is not JSON: {e}"))
+        })?,
         None => serde_json::json!({}),
     };
     let prefs = check_prefs::<D>(&prefs)?;

@@ -129,7 +129,7 @@ export function schemeToCssVars(map: ColorMap): string {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Area accents: user areas keep their own hue, harmonised toward the seed so every area still
+// Named accents: each keeps its own hue, harmonised toward the seed so every accent still
 // feels part of the palette (Blend.harmonize rotates at most 15 degrees), then a tonal triple.
 // ---------------------------------------------------------------------------------------------
 
@@ -155,7 +155,7 @@ export interface AccentColors {
 }
 
 // Pure in its three arguments and called per row and per chip on every render: the HCT maths cost ~100 ms on a
-// Today with 90 days of data, so results are memoised (a handful of areas x seeds x 2 modes: bounded by the clear).
+// Today with 90 days of data, so results are memoised (a handful of accents x seeds x 2 modes: bounded by the clear).
 const accentCache = new Map<string, AccentColors>();
 
 export function accentColors(hex: string, seed: string, dark: boolean): AccentColors {
@@ -188,8 +188,12 @@ function computeAccentColors(hex: string, seed: string, dark: boolean): AccentCo
       };
 }
 
-export function accentCssVars(seed: string, dark: boolean, areas: readonly AccentDef[] = DEFAULT_ACCENTS): string {
-  return areas
+export function accentCssVars(
+  seed: string,
+  dark: boolean,
+  accents: readonly AccentDef[] = DEFAULT_ACCENTS,
+): string {
+  return accents
     .map((a) => {
       const c = accentColors(a.hex, seed, dark);
       return `--kit-accent-${a.id}:${c.accent};--kit-accent-${a.id}-container:${c.container};--kit-accent-${a.id}-on:${c.onContainer};`;

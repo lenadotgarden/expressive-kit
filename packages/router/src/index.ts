@@ -29,4 +29,4 @@ export {
   screen,
 } from './routes';
 export { screenActive, setScreenActive } from './screen-active';
-export { canStart, commits, startSwipeBack, type SwipeEnv } from './swipe-back';
+export { canStart, commits, type SwipeEnv, startSwipeBack } from './swipe-back';

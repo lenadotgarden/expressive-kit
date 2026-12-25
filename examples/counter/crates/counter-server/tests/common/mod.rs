@@ -2,9 +2,9 @@
 #![allow(dead_code, missing_docs, clippy::pedantic)]
 
 use axum::Router;
-use counter_server::CounterApp;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
+use counter_server::CounterApp;
 use http_body_util::BodyExt;
 use kit_hlc::Id;
 use kit_registry::Scope;

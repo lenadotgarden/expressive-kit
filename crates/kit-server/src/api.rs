@@ -1,10 +1,10 @@
 //! Fixed (non registry) endpoints: meta, sync, tokens, backup, export/import.
 //! Registry-driven endpoints live in `rest.rs`.
 
-use crate::domain::{Payload, ServerApp};
 use crate::app::{AppState, IngestReport, Rejected};
 use crate::auth::AuthInfo;
 use crate::backup::{self, BackupInfo};
+use crate::domain::{Payload, ServerApp};
 use crate::error::{ApiError, ApiResult};
 use axum::Json;
 use axum::body::Bytes;
@@ -13,8 +13,8 @@ use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
-use kit_registry::Scope;
 use kit_oplog::OpWire;
+use kit_registry::Scope;
 use kit_store::tokens::{generate_pairing_code, generate_token, hash_token};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -790,7 +790,12 @@ pub async fn chain<D: ServerApp>(
     app.blocking(|i| {
         let r = i.store().verify_chain::<Payload<D>>();
         Ok(Json(match r {
-            Ok(r) => ChainStatus { ok: true, len: r.len, head: r.head.hash, error: None },
+            Ok(r) => ChainStatus {
+                ok: true,
+                len: r.len,
+                head: r.head.hash,
+                error: None,
+            },
             Err(e) => ChainStatus {
                 ok: false,
                 len: 0,

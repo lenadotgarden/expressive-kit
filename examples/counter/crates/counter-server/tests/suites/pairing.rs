@@ -181,7 +181,9 @@ async fn pairing_survives_a_restart() {
         no_backup: true,
         ..Default::default()
     };
-    let app2 = kit_server::app::AppState::<counter_server::CounterApp>::open(cfg, clock_of(&h.clock)).unwrap();
+    let app2 =
+        kit_server::app::AppState::<counter_server::CounterApp>::open(cfg, clock_of(&h.clock))
+            .unwrap();
     let now = h.clock.load(Ordering::SeqCst);
     assert!(
         app2.store()

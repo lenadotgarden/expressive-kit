@@ -5,13 +5,13 @@
 //! generated here from the registry's JSON Schemas, so the document can never
 //! drift from the code that serves it.
 
-use crate::domain::ServerApp;
 use crate::api;
 use crate::app::{Executed, IngestReport, Rejected};
-use crate::domain::{Alias, Verb};
-use kit_registry::{Catalog, CommandMeta};
 use crate::backup::BackupInfo;
-use crate::{push, push_api};
+use crate::domain::ServerApp;
+use crate::domain::{Alias, Verb};
+use crate::push_api;
+use kit_registry::{Catalog, CommandMeta};
 use serde_json::{Map, Value, json};
 use utoipa::OpenApi;
 

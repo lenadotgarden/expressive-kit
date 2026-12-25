@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { navigate } from '@kit/router';
   import { Button, Dialog, EmptyState, Fab, IconButton, ListItem, Sheet, TextField } from '@kit/ui';
   import { act, live } from '../lib/app';
 
@@ -32,19 +31,14 @@
   {/if}
   <ul class="rows">
     {#each list.value?.counters ?? [] as c (c.id)}
-      <li data-testid="counter-row" data-name={c.name}>
-        <ListItem
-          headline={c.name}
-          supporting="{c.increments} increments"
-          trailingText={String(c.total)}
-          onclick={() => navigate(`/counters/${c.id}`)}
-        >
-          {#snippet trailing()}
-            <span class="count" data-testid="count">{c.total}</span>
-            <IconButton icon="add" label={`Add one to ${c.name}`} onclick={(e) => { e.stopPropagation(); void incr(c.id); }} />
-            <IconButton icon="delete" label={`Delete ${c.name}`} onclick={(e) => { e.stopPropagation(); deleting = { id: c.id, name: c.name }; }} />
-          {/snippet}
-        </ListItem>
+      <li class="line" data-testid="counter-row" data-name={c.name} data-vt-id={c.id}>
+        <div class="grow">
+          <ListItem headline={c.name} supporting="{c.increments} increments" href="/counters/{c.id}">
+            {#snippet trailing()}<span class="count" data-testid="count">{c.total}</span>{/snippet}
+          </ListItem>
+        </div>
+        <IconButton icon="add" label={`Add one to ${c.name}`} onclick={() => void incr(c.id)} />
+        <IconButton icon="delete" label={`Delete ${c.name}`} onclick={() => (deleting = { id: c.id, name: c.name })} />
       </li>
     {/each}
   </ul>
@@ -68,6 +62,8 @@
 </Dialog>
 
 <style>
+  .line { display: flex; align-items: center; gap: 4px; }
+  .grow { flex: 1; min-width: 0; }
   .rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
   .count { font-variant-numeric: tabular-nums; min-width: 2ch; text-align: end; }
   .row { margin-top: 16px; display: flex; justify-content: flex-end; }

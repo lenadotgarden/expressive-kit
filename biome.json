@@ -14,13 +14,14 @@
       "!**/.target",
       "!docs/research",
       "!docs/openapi.json",
+      "!examples/counter/openapi.json",
       "!spikes",
       "!crates",
       "!**/playwright-report",
       "!**/test-results",
       "!**/*.woff2",
       "!**/generated",
-      "!packages/engine/wasm"
+      "!**/wasm"
     ]
   },
   "formatter": {

@@ -22,7 +22,9 @@ impl Kit {
         Kit::with_device(1)
     }
     fn with_device(n: u32) -> Self {
-        Kit { dev: Id::from_u128(0xd000 + u128::from(n)) }
+        Kit {
+            dev: Id::from_u128(0xd000 + u128::from(n)),
+        }
     }
     fn id(&mut self) -> Id {
         Id::from_u128(0x7000_0000 + u128::from(NEXT.fetch_add(1, Ordering::Relaxed)))
@@ -37,19 +39,31 @@ impl Kit {
             occurred_at: 1_000,
             tz_offset_min: 60,
             local_date: CivilDate::from_epoch_days(20_000),
-            kind: RawPayload { kind: kind.into(), payload },
+            kind: RawPayload {
+                kind: kind.into(),
+                payload,
+            },
             v: 1,
             seal: None,
         }
     }
     fn item_create(&mut self, id: Id) -> Op {
-        self.op("item.create", serde_json::json!({"id": id.to_string(), "name": "Read"}))
+        self.op(
+            "item.create",
+            serde_json::json!({"id": id.to_string(), "name": "Read"}),
+        )
     }
     fn touch(&mut self, id: Id, n: usize) -> Op {
-        self.op("item.touch", serde_json::json!({"item_id": id.to_string(), "n": n}))
+        self.op(
+            "item.touch",
+            serde_json::json!({"item_id": id.to_string(), "n": n}),
+        )
     }
     fn setting(&mut self, key: &str, value: serde_json::Value) -> Op {
-        self.op("setting.set", serde_json::json!({"key": key, "value": value}))
+        self.op(
+            "setting.set",
+            serde_json::json!({"key": key, "value": value}),
+        )
     }
 }
 use std::path::{Path, PathBuf};
@@ -157,7 +171,12 @@ fn ops_roundtrip_exactly_including_unknown_kinds() {
     unknown.v = 7;
     ops.push(unknown);
     s.append(&ops).unwrap();
-    let back: Vec<Op> = s.all_ops::<RawPayload>().unwrap().into_iter().map(|o| o.op).collect();
+    let back: Vec<Op> = s
+        .all_ops::<RawPayload>()
+        .unwrap()
+        .into_iter()
+        .map(|o| o.op)
+        .collect();
     assert_eq!(back, ops);
 }
 
@@ -287,7 +306,10 @@ fn backup_is_consistent_and_restorable() {
         "never overwrites"
     );
     let restored = Store::open(&dest).unwrap();
-    assert_eq!(restored.all_ops::<RawPayload>().unwrap(), s.all_ops::<RawPayload>().unwrap());
+    assert_eq!(
+        restored.all_ops::<RawPayload>().unwrap(),
+        s.all_ops::<RawPayload>().unwrap()
+    );
     restored.quick_check().unwrap();
 }
 
@@ -320,8 +342,7 @@ fn concurrent_readers_and_writer() {
         std::thread::spawn(move || {
             for i in 0..20 {
                 let mut k = Kit::with_device(100 + i);
-                s.append(&[k.setting("k", serde_json::json!(i))])
-                    .unwrap();
+                s.append(&[k.setting("k", serde_json::json!(i))]).unwrap();
             }
         })
     };
@@ -517,13 +538,24 @@ fn sealed_ops_round_trip_with_their_seal_and_verify() {
     let chain = sealed_chain(4);
     s.append(&some_ops(2)).unwrap();
     s.append(&chain).unwrap();
-    let back: Vec<Op> = s.all_ops::<RawPayload>().unwrap().into_iter().map(|o| o.op).collect();
+    let back: Vec<Op> = s
+        .all_ops::<RawPayload>()
+        .unwrap()
+        .into_iter()
+        .map(|o| o.op)
+        .collect();
     assert_eq!(&back[3..], &chain[..]);
     assert_eq!(s.verify_chain::<RawPayload>().unwrap().len, 4);
     let head = s.chain_head().unwrap();
     assert_eq!(head.seq, 4);
     assert_eq!(head.hash, chain[3].seal.as_ref().unwrap().hash);
-    assert_eq!(Store::open(d.path().join("empty.db")).unwrap().chain_head().unwrap(), ChainHead::genesis());
+    assert_eq!(
+        Store::open(d.path().join("empty.db"))
+            .unwrap()
+            .chain_head()
+            .unwrap(),
+        ChainHead::genesis()
+    );
 }
 
 #[test]
@@ -534,7 +566,11 @@ fn a_tampered_database_fails_chain_verification() {
     s.append(&sealed_chain(3)).unwrap();
     {
         let c = rusqlite::Connection::open(&p).unwrap();
-        c.execute("UPDATE ops SET payload = '{\"amount\":999}' WHERE seal_seq = 2", []).unwrap();
+        c.execute(
+            "UPDATE ops SET payload = '{\"amount\":999}' WHERE seal_seq = 2",
+            [],
+        )
+        .unwrap();
     }
     let e = s.verify_chain::<RawPayload>().unwrap_err();
     assert!(matches!(e, Error::Integrity(_)), "{e}");
@@ -560,10 +596,19 @@ fn snapshots_keep_the_newest_per_format() {
     s.snapshot_put(10, 1, 1_000, b"ten").unwrap();
     s.snapshot_put(20, 1, 2_000, b"twenty").unwrap();
     s.snapshot_put(15, 2, 2_500, b"other format").unwrap();
-    assert_eq!(s.snapshot_latest(1).unwrap(), Some((20, b"twenty".to_vec())));
-    assert_eq!(s.snapshot_latest(2).unwrap(), Some((15, b"other format".to_vec())));
+    assert_eq!(
+        s.snapshot_latest(1).unwrap(),
+        Some((20, b"twenty".to_vec()))
+    );
+    assert_eq!(
+        s.snapshot_latest(2).unwrap(),
+        Some((15, b"other format".to_vec()))
+    );
     assert_eq!(s.snapshot_prune(1).unwrap(), 2);
-    assert_eq!(s.snapshot_latest(1).unwrap(), Some((20, b"twenty".to_vec())));
+    assert_eq!(
+        s.snapshot_latest(1).unwrap(),
+        Some((20, b"twenty".to_vec()))
+    );
 }
 
 #[test]
@@ -597,7 +642,20 @@ fn a_lilac_shaped_v3_database_is_upgraded_in_place() {
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    for lilac_col in ["seq", "id", "device", "hlc", "kind", "entity_id", "payload", "occurred_at", "recorded_at", "tz_offset_min", "local_date", "v"] {
+    for lilac_col in [
+        "seq",
+        "id",
+        "device",
+        "hlc",
+        "kind",
+        "entity_id",
+        "payload",
+        "occurred_at",
+        "recorded_at",
+        "tz_offset_min",
+        "local_date",
+        "v",
+    ] {
         assert!(cols.contains(&lilac_col.to_string()), "{lilac_col}");
     }
     assert_eq!(cols.len(), 15, "12 Lilac columns + 3 seal columns");
@@ -606,8 +664,17 @@ fn a_lilac_shaped_v3_database_is_upgraded_in_place() {
 #[test]
 fn entity_hint_is_generic() {
     use serde_json::json;
-    assert_eq!(kit_store::entity_of(&json!({"id": "a", "habit_id": "b"})).as_deref(), Some("a"));
-    assert_eq!(kit_store::entity_of(&json!({"habit_id": "b"})).as_deref(), Some("b"));
-    assert_eq!(kit_store::entity_of(&json!({"target": "t"})).as_deref(), Some("t"));
+    assert_eq!(
+        kit_store::entity_of(&json!({"id": "a", "habit_id": "b"})).as_deref(),
+        Some("a")
+    );
+    assert_eq!(
+        kit_store::entity_of(&json!({"habit_id": "b"})).as_deref(),
+        Some("b")
+    );
+    assert_eq!(
+        kit_store::entity_of(&json!({"target": "t"})).as_deref(),
+        Some("t")
+    );
     assert_eq!(kit_store::entity_of(&json!({"n": 1})), None);
 }

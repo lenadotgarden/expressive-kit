@@ -11,6 +11,9 @@ import {
   weekday,
 } from '../src/calendar';
 import { waveAmplitude, wavePath } from '../src/components/wave';
+import { coverRadius, prng, sparkPattern, staggerDelays } from '../src/motion/actions';
+import { computePosition } from '../src/overlay/floating';
+import { rubber } from '../src/util';
 import { burstPlan } from '../src/viz/celebrate';
 import {
   DEFAULT_LADDER,
@@ -20,9 +23,6 @@ import {
   sinceShort,
   sparkPath,
 } from '../src/viz/logic';
-import { coverRadius, prng, sparkPattern, staggerDelays } from '../src/motion/actions';
-import { computePosition } from '../src/overlay/floating';
-import { rubber } from '../src/util';
 
 describe('calendar', () => {
   it('parses and validates ISO dates', () => {

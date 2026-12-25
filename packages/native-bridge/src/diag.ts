@@ -74,7 +74,7 @@ export function diagClear(): void {
 /** Plain text for the clipboard: a header (build, platform, viewport) then one line per entry, oldest first. */
 export function diagText(header: Record<string, string> = {}): string {
   const head = Object.entries({
-    build: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '?',
+    build: '?', // pass `{ build: version }` as the header
     ua: typeof navigator === 'undefined' ? '?' : navigator.userAgent,
     viewport: typeof innerWidth === 'undefined' ? '?' : `${innerWidth}x${innerHeight}`,
     now: new Date().toISOString(),

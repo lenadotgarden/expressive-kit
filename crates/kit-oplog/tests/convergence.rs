@@ -102,7 +102,8 @@ fn op(n: u128, dev: u128, t: u64, kind: Toy) -> Op<Toy> {
     Op {
         id: Id::from_u128(n),
         device: Id::from_u128(dev),
-        hlc: Hlc::new(t, 0, Id::from_u128(dev)),
+        // the op number is the counter: distinct ops never share an HLC (as with real clocks)
+        hlc: Hlc::new(t, u16::try_from(n).unwrap_or(0), Id::from_u128(dev)),
         recorded_at: t as i64,
         occurred_at: t as i64,
         tz_offset_min: 0,
@@ -138,7 +139,10 @@ fn identical_resend_is_duplicate_and_different_content_conflicts() {
     let mut log = OpLog::<ToyDomain>::new();
     let a = create_item();
     assert_eq!(log.apply(a.clone(), Origin::Client).unwrap(), Applied::New);
-    assert_eq!(log.apply(a.clone(), Origin::Client).unwrap(), Applied::Duplicate);
+    assert_eq!(
+        log.apply(a.clone(), Origin::Client).unwrap(),
+        Applied::Duplicate
+    );
     let mut other = a;
     other.occurred_at += 1;
     assert_eq!(
@@ -152,9 +156,33 @@ fn identical_resend_is_duplicate_and_different_content_conflicts() {
 fn last_writer_wins_by_hlc_with_device_tiebreak() {
     let ops = vec![
         create_item(),
-        op(2, DEV_A, 10, Toy::Rename(Rename { id: item(), name: "a".into() })),
-        op(3, DEV_B, 10, Toy::Rename(Rename { id: item(), name: "b".into() })),
-        op(4, DEV_A, 9, Toy::Rename(Rename { id: item(), name: "old".into() })),
+        op(
+            2,
+            DEV_A,
+            10,
+            Toy::Rename(Rename {
+                id: item(),
+                name: "a".into(),
+            }),
+        ),
+        op(
+            3,
+            DEV_B,
+            10,
+            Toy::Rename(Rename {
+                id: item(),
+                name: "b".into(),
+            }),
+        ),
+        op(
+            4,
+            DEV_A,
+            9,
+            Toy::Rename(Rename {
+                id: item(),
+                name: "old".into(),
+            }),
+        ),
     ];
     let log = fold::<ToyDomain>(&ops);
     assert_eq!(observe(&log).0.as_deref(), Some("b"));
@@ -184,7 +212,11 @@ fn unknown_kinds_survive_a_wire_round_trip() {
     });
     let op: Op<Toy> = serde_json::from_value(raw.clone()).unwrap();
     assert!(matches!(op.kind, Toy::Unknown { .. }));
-    assert_eq!(serde_json::to_value(&op).unwrap(), raw, "no seal field on draft ops");
+    assert_eq!(
+        serde_json::to_value(&op).unwrap(),
+        raw,
+        "no seal field on draft ops"
+    );
     let mut log = OpLog::<ToyDomain>::new();
     assert_eq!(log.apply(op, Origin::Client).unwrap(), Applied::New);
 }
@@ -198,7 +230,9 @@ fn known_kind_with_bad_payload_is_rejected_on_decode() {
         "recorded_at": 1, "occurred_at": 1, "tz_offset_min": 0, "local_date": "2026-12-19",
         "kind": "item.add", "payload": {"id": "nope"}, "v": 1
     });
-    let err = serde_json::from_value::<Op<Toy>>(raw).unwrap_err().to_string();
+    let err = serde_json::from_value::<Op<Toy>>(raw)
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("item.add"), "{err}");
 }
 
@@ -208,12 +242,20 @@ fn ingest_runs_the_envelope_guards_and_domain_validation() {
     let mut log = OpLog::<ToyDomain>::new();
     let mut future = create_item();
     future.hlc = Hlc::new(now as u64 + 25 * 3_600_000, 0, future.device);
-    assert!(log.ingest(future, Origin::Client, now).unwrap_err().to_string().contains("hlc_in_future"));
+    assert!(
+        log.ingest(future, Origin::Client, now)
+            .unwrap_err()
+            .to_string()
+            .contains("hlc_in_future")
+    );
     let mut foreign = create_item();
     foreign.hlc = Hlc::new(1, 0, Id::from_u128(0xff));
     assert!(log.ingest(foreign, Origin::Client, now).is_err());
     let zero = op(9, DEV_A, 2, Toy::Add(Add { id: item(), n: 0 }));
-    assert_eq!(log.ingest(zero, Origin::Client, now).unwrap_err().code(), "invalid_value");
+    assert_eq!(
+        log.ingest(zero, Origin::Client, now).unwrap_err().code(),
+        "invalid_value"
+    );
     let past = op(10, DEV_A, 2, Toy::Add(Add { id: item(), n: 1 }));
     assert_eq!(log.ingest(past, Origin::Client, now).unwrap(), Applied::New);
 }
@@ -240,7 +282,10 @@ fn sealed_ops_are_server_only_and_chain_in_order() {
     assert_eq!(replica.chain_head(), log.chain_head());
     // applying a link out of order is refused one by one
     let mut late = OpLog::<ToyDomain>::new();
-    assert_eq!(late.apply(c2, Origin::Replica).unwrap_err().code(), "chain_broken");
+    assert_eq!(
+        late.apply(c2, Origin::Replica).unwrap_err().code(),
+        "chain_broken"
+    );
 }
 
 #[test]
@@ -261,7 +306,10 @@ fn sealed_ops_cannot_be_voided_and_drafts_cannot_carry_a_seal() {
     let id = c1.id;
     log.apply(c1, Origin::Server).unwrap();
     let v = op(60, DEV_A, 200, Toy::Void(Void { target: id }));
-    assert_eq!(log.apply(v.clone(), Origin::Client).unwrap_err().code(), "conflict");
+    assert_eq!(
+        log.apply(v.clone(), Origin::Client).unwrap_err().code(),
+        "conflict"
+    );
     assert!(!log.is_voided(&id));
     // a void that arrived before the sealed op is recorded but never effective
     let mut early = OpLog::<ToyDomain>::new();
@@ -270,9 +318,16 @@ fn sealed_ops_cannot_be_voided_and_drafts_cannot_carry_a_seal() {
     early.apply(c, Origin::Server).unwrap();
     assert!(!early.is_voided(&id));
     let mut sealed_draft = create_item();
-    sealed_draft.seal = Some(kit_oplog::Seal { seq: 1, prev_hash: "0".into(), hash: "1".into() });
+    sealed_draft.seal = Some(kit_oplog::Seal {
+        seq: 1,
+        prev_hash: "0".into(),
+        hash: "1".into(),
+    });
     assert_eq!(
-        OpLog::<ToyDomain>::new().apply(sealed_draft, Origin::Server).unwrap_err().code(),
+        OpLog::<ToyDomain>::new()
+            .apply(sealed_draft, Origin::Server)
+            .unwrap_err()
+            .code(),
         "invalid_op"
     );
 }
@@ -330,13 +385,19 @@ fn build(gens: &[Gen]) -> Vec<Op<Toy>> {
                 n,
                 DEV_A + u128::from(*d),
                 u64::from(*t) + 2,
-                Toy::Rename(Rename { id: item(), name: format!("n{name}") }),
+                Toy::Rename(Rename {
+                    id: item(),
+                    name: format!("n{name}"),
+                }),
             ),
             Gen::Add(t, v) => op(
                 n,
                 DEV_A,
                 u64::from(*t) + 2,
-                Toy::Add(Add { id: item(), n: i64::from(*v) }),
+                Toy::Add(Add {
+                    id: item(),
+                    n: i64::from(*v),
+                }),
             ),
             Gen::Void(k) => {
                 // void a random earlier-or-later op (voids of voids and of unknown ids included)

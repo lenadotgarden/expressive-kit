@@ -89,7 +89,12 @@ pub fn pair<D: ServerApp>(cfg: &Config, ttl_seconds: u32, origin: Option<&str>) 
     let now = system_clock()();
     let code = generate_pairing_code();
     // created_by 0: the operator, not a token
-    store.create_pairing(&hash_token(&code), 0, now, now + i64::from(ttl_seconds) * 1000)?;
+    store.create_pairing(
+        &hash_token(&code),
+        0,
+        now,
+        now + i64::from(ttl_seconds) * 1000,
+    )?;
     eprintln!("valid for {ttl_seconds} s, single use; the new device gets a write token");
     match origin {
         Some(o) => println!("{}/#pair={code}", o.trim_end_matches('/')),
@@ -104,7 +109,13 @@ pub fn backup_now<D: ServerApp>(cfg: &Config, out: Option<&Path>) -> Result<()> 
     let now = system_clock()();
     if let Some(p) = out {
         let r = store.backup_verified(p)?;
-        println!("{} ({} bytes, {} ops, {} sealed)", p.display(), r.bytes, r.ops, r.sealed);
+        println!(
+            "{} ({} bytes, {} ops, {} sealed)",
+            p.display(),
+            r.bytes,
+            r.ops,
+            r.sealed
+        );
     } else {
         let dir = cfg.backup_path();
         let p = dir.join(backup::backup_file_name(D::NAME, now));
@@ -171,7 +182,8 @@ pub fn restore<D: ServerApp>(cfg: &Config, file: &Path, force: bool) -> Result<(
 pub fn export<D: ServerApp>(cfg: &Config, out: Option<&Path>) -> Result<()> {
     let store = Store::open(cfg.db_path_for(D::NAME))?;
     let device = store.meta_get("device_id")?.unwrap_or_default();
-    let doc = export_doc::<D>(&store, &device, system_clock()()).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let doc =
+        export_doc::<D>(&store, &device, system_clock()()).map_err(|e| anyhow::anyhow!("{e}"))?;
     let text = serde_json::to_string(&doc)?;
     match out {
         Some(p) => std::fs::write(p, text)?,
@@ -268,7 +280,10 @@ pub async fn healthcheck(cfg: &Config, addr: Option<&str>) -> Result<()> {
     if resp.starts_with("HTTP/1.1 200") {
         Ok(())
     } else {
-        bail!("unhealthy: {}", resp.lines().next().unwrap_or("no response"))
+        bail!(
+            "unhealthy: {}",
+            resp.lines().next().unwrap_or("no response")
+        )
     }
 }
 
@@ -304,7 +319,10 @@ async fn shutdown_signal() {
 /// Run the server until SIGINT/SIGTERM: router, reconciler, nightly backup, push scheduler, graceful
 /// shutdown (idle keep-alive connections closed, running ones drained for 10 s, WAL checkpointed).
 /// `embedded` is the app's compiled-in web files (`Assets::from_rust_embed`), if any.
-pub async fn serve<D: ServerApp>(cfg: Config, embedded: Option<crate::web::EmbeddedGet>) -> Result<()> {
+pub async fn serve<D: ServerApp>(
+    cfg: Config,
+    embedded: Option<crate::web::EmbeddedGet>,
+) -> Result<()> {
     let app = AppState::<D>::open(cfg.clone(), system_clock())?;
     let router = crate::build_router_with(app.clone(), embedded);
     let listener = tokio::net::TcpListener::bind(&cfg.listen)
@@ -437,7 +455,9 @@ pub async fn run_from<D: ServerApp>(
                 parse_scope(a.get_one::<String>("scope").map_or("write", String::as_str))?,
             ),
             Some(("list", _)) => token_list::<D>(&config),
-            Some(("revoke", a)) => token_revoke::<D>(&config, *a.get_one::<i64>("id").unwrap_or(&0)),
+            Some(("revoke", a)) => {
+                token_revoke::<D>(&config, *a.get_one::<i64>("id").unwrap_or(&0))
+            }
             _ => Ok(()),
         },
         Some(("pair", a)) => pair::<D>(
@@ -445,22 +465,37 @@ pub async fn run_from<D: ServerApp>(
             *a.get_one::<u32>("ttl").unwrap_or(&300),
             a.get_one::<String>("url").map(String::as_str),
         ),
-        Some(("backup", a)) => backup_now::<D>(&config, a.get_one::<PathBuf>("out").map(PathBuf::as_path)),
+        Some(("backup", a)) => {
+            backup_now::<D>(&config, a.get_one::<PathBuf>("out").map(PathBuf::as_path))
+        }
         Some(("restore", a)) => restore::<D>(
             &config,
-            a.get_one::<PathBuf>("file").map_or(Path::new(""), PathBuf::as_path),
+            a.get_one::<PathBuf>("file")
+                .map_or(Path::new(""), PathBuf::as_path),
             a.get_flag("force"),
         ),
-        Some(("export", a)) => export::<D>(&config, a.get_one::<PathBuf>("out").map(PathBuf::as_path)),
+        Some(("export", a)) => {
+            export::<D>(&config, a.get_one::<PathBuf>("out").map(PathBuf::as_path))
+        }
         Some(("import", a)) => {
-            import::<D>(&config, a.get_one::<PathBuf>("file").map_or(Path::new(""), PathBuf::as_path)).await
+            import::<D>(
+                &config,
+                a.get_one::<PathBuf>("file")
+                    .map_or(Path::new(""), PathBuf::as_path),
+            )
+            .await
         }
         Some(("openapi", _)) => {
-            print!("{}", crate::openapi::pretty::<D>(&kit_registry::Catalog::build::<D::Domain>()));
+            print!(
+                "{}",
+                crate::openapi::pretty::<D>(&kit_registry::Catalog::build::<D::Domain>())
+            );
             Ok(())
         }
         Some(("verify", _)) => verify::<D>(&config),
-        Some(("healthcheck", a)) => healthcheck(&config, a.get_one::<String>("addr").map(String::as_str)).await,
+        Some(("healthcheck", a)) => {
+            healthcheck(&config, a.get_one::<String>("addr").map(String::as_str)).await
+        }
         Some((other, _)) => bail!("unknown command `{other}`"),
     }
 }

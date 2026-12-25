@@ -2,8 +2,8 @@
 
 use crate::error::{Error, Result};
 use crate::migrations::migrations;
-use kit_oplog::OpWire;
 use kit_hlc::Id;
+use kit_oplog::OpWire;
 use kit_oplog::{Op, OpPayload};
 use kit_registry::Scope;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -129,7 +129,11 @@ pub fn verify_backup_file(path: impl AsRef<Path>) -> Result<(i64, i64)> {
         return Err(Error::Integrity(check));
     }
     let ops = c.query_row("SELECT COUNT(*) FROM ops", [], |r| r.get(0))?;
-    let sealed = c.query_row("SELECT COUNT(*) FROM ops WHERE seal_seq IS NOT NULL", [], |r| r.get(0))?;
+    let sealed = c.query_row(
+        "SELECT COUNT(*) FROM ops WHERE seal_seq IS NOT NULL",
+        [],
+        |r| r.get(0),
+    )?;
     Ok((ops, sealed))
 }
 
@@ -466,7 +470,9 @@ impl Store {
                         i64::from(w.tz_offset_min),
                         w.local_date.to_string(),
                         i64::from(w.v),
-                        w.seal.as_ref().map(|s| i64::try_from(s.seq).unwrap_or(i64::MAX)),
+                        w.seal
+                            .as_ref()
+                            .map(|s| i64::try_from(s.seq).unwrap_or(i64::MAX)),
                         w.seal.as_ref().map(|s| s.prev_hash.as_str()),
                         w.seal.as_ref().map(|s| s.hash.as_str()),
                     ])?;

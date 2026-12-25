@@ -15,7 +15,7 @@ class ThemeState {
   variant = $state<Variant>('vibrant');
   contrast = $state(0);
   mode = $state<ThemeMode>('auto');
-  areas = $state<readonly AccentDef[]>(DEFAULT_ACCENTS);
+  accents = $state<readonly AccentDef[]>(DEFAULT_ACCENTS);
   systemDark = $state(false);
   dark = $derived(this.mode === 'dark' || (this.mode === 'auto' && this.systemDark));
 }
@@ -31,7 +31,7 @@ export function rethemeAnimated(
     Object.assign(theme, patch);
     // The effect below runs on a microtask; flush it synchronously for the transition snapshot.
     applyTheme(
-      { seed: theme.seed, variant: theme.variant, contrast: theme.contrast, areas: theme.areas },
+      { seed: theme.seed, variant: theme.variant, contrast: theme.contrast, accents: theme.accents },
       theme.dark,
     );
   });
@@ -53,7 +53,7 @@ export function initTheme(): () => void {
       // the CSS we persisted last time is the answer for the same config: no colour maths on this boot
       if (saved.v === THEME_CSS_VERSION && typeof saved.css === 'string') {
         primeThemeCss(
-          { seed: theme.seed, variant: theme.variant, contrast: theme.contrast, areas: theme.areas },
+          { seed: theme.seed, variant: theme.variant, contrast: theme.contrast, accents: theme.accents },
           saved.css,
         );
       }
@@ -69,14 +69,19 @@ export function initTheme(): () => void {
   mq.addEventListener('change', onMq);
   const stop = $effect.root(() => {
     $effect(() => {
-      const cfg = { seed: theme.seed, variant: theme.variant, contrast: theme.contrast, areas: theme.areas };
+      const cfg = {
+        seed: theme.seed,
+        variant: theme.variant,
+        contrast: theme.contrast,
+        accents: theme.accents,
+      };
       applyTheme(cfg, theme.dark);
       try {
         localStorage.setItem(
           THEME_STORAGE_KEY,
           JSON.stringify({
             ...cfg,
-            areas: undefined,
+            accents: undefined,
             mode: theme.mode,
             css: themeCss(cfg),
             id: THEME_STYLE_ID,

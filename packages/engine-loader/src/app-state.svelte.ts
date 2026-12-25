@@ -19,7 +19,13 @@ export class AppState<C extends CommandMap = AnyCommands> {
   readyAt = 0;
   bootError = $state<string | null>(null);
   sync = $state.raw<SyncClient | null>(null);
-  syncStatus = $state<SyncStatus>({ state: 'disabled', pending: 0, lastSyncAt: null, live: 'off', cursor: 0 });
+  syncStatus = $state<SyncStatus>({
+    state: 'disabled',
+    pending: 0,
+    lastSyncAt: null,
+    live: 'off',
+    cursor: 0,
+  });
   online = $state(typeof navigator === 'undefined' ? true : navigator.onLine);
   storageKind = $state<'idb' | 'memory'>('idb');
 }
@@ -150,7 +156,9 @@ export function bindApp<C extends CommandMap>(app: AppState<C>, opts: BindOption
       if (o.message) {
         opts.notify(
           o.message,
-          o.undoable && mine && opts.undo ? { label: opts.undoLabel ?? 'Undo', run: () => void undoOp(mine) } : undefined,
+          o.undoable && mine && opts.undo
+            ? { label: opts.undoLabel ?? 'Undo', run: () => void undoOp(mine) }
+            : undefined,
         );
       }
       return output;

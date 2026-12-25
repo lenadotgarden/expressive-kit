@@ -209,7 +209,8 @@ export async function setAutostart(enabled: boolean): Promise<boolean | null> {
   }
 }
 
-const isAppUrl = (s: unknown, scheme: string): s is string => typeof s === 'string' && s.startsWith(`${scheme}://`);
+const isAppUrl = (s: unknown, scheme: string): s is string =>
+  typeof s === 'string' && s.startsWith(`${scheme}://`);
 
 /**
  * Subscribe to `<scheme>://` links (the shell dispatches a `<scheme>:deeplink` DOM event; `scheme` is the app's URL

@@ -1,4 +1,14 @@
 // @kit/engine-loader public API: the generic local-first engine around an app's WASM core.
+
+export {
+  type ActOptions,
+  AppState,
+  attachEngine,
+  type BindOptions,
+  bindApp,
+  createAppState,
+  shareStructure,
+} from './app-state.svelte';
 export {
   type ApplyReport,
   type CallResult,
@@ -40,12 +50,3 @@ export {
   type WasmModule,
   type WasmSource,
 } from './wasm';
-export {
-  type ActOptions,
-  AppState,
-  attachEngine,
-  type BindOptions,
-  bindApp,
-  createAppState,
-  shareStructure,
-} from './app-state.svelte';

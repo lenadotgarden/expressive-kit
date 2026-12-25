@@ -14,8 +14,6 @@
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4174 --strictPort",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "pretest": "node scripts/ensure-wasm.mjs",
-    "test": "vitest run",
     "e2e": "playwright test"
   },
   "dependencies": {
@@ -28,10 +26,8 @@
     "@playwright/test": "1.66.1",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@types/node": "^26.6.12",
-    "jsdom": "*",
     "svelte": "5.61.1",
     "svelte-check": "4.8.1",
-    "vite": "8.4.4",
-    "vitest": "5.1.2"
+    "vite": "8.4.4"
   }
 }

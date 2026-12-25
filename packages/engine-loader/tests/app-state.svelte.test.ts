@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { flushSync } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { CommandMap } from '../../../examples/counter/web/src/generated/types';
 import { attachEngine, bindApp, createAppState } from '../src/app-state.svelte';
 import { SyncClient } from '../src/sync';
-import type { CommandMap } from '../../../examples/counter/web/src/generated/types';
 import { clock, initEngine } from './helpers';
 
 const notes: Array<{ message: string; action?: { label: string; run: () => void } }> = [];
@@ -35,7 +35,9 @@ describe('live()', () => {
     let broken!: ReturnType<typeof live<number>>;
     const stop = $effect.root(() => {
       n = live((e) => e.query('counter_list', {}).counters.length);
-      broken = live((e) => e.query('counter_get', { counter_id: '00000000-0000-7000-8000-00000000ffff' }).total);
+      broken = live(
+        (e) => e.query('counter_get', { counter_id: '00000000-0000-7000-8000-00000000ffff' }).total,
+      );
     });
     expect(n.value).toBe(0);
     expect(broken.value).toBeUndefined();
@@ -85,7 +87,9 @@ describe('live()', () => {
   it('keeps the identity of everything that did not change when a recompute returns', async () => {
     let q!: ReturnType<typeof live<{ rows: Array<{ id: string; name: string }> }>>;
     const stop = $effect.root(() => {
-      q = live((e) => ({ rows: e.query('counter_list', {}).counters.map((c) => ({ id: c.id, name: c.name })) }));
+      q = live((e) => ({
+        rows: e.query('counter_list', {}).counters.map((c) => ({ id: c.id, name: c.name })),
+      }));
     });
     await act('counter_create', { name: 'a' });
     flushSync();

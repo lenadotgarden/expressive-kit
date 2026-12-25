@@ -6,7 +6,10 @@
  */
 export type CommandMap = object;
 /** The loosest command table (untyped use). */
-export type AnyCommands = Record<string, { scope?: 'read' | 'write' | 'admin'; input: unknown; output: unknown }>;
+export type AnyCommands = Record<
+  string,
+  { scope?: 'read' | 'write' | 'admin'; input: unknown; output: unknown }
+>;
 
 /** The command names of a map. */
 export type CommandName<C = AnyCommands> = keyof C & string;

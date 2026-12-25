@@ -92,6 +92,4 @@ describe('BarChart', () => {
     expect(plot.hasAttribute('tabindex')).toBe(false);
     expect(el.querySelector('table')).toBeNull();
   });
-
 });
-

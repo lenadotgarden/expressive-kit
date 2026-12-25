@@ -149,7 +149,7 @@ impl ChainHead {
     pub fn advance<P: OpPayload>(&mut self, op: &Op<P>) {
         if let Some(s) = &op.seal {
             self.seq = s.seq;
-            self.hash = s.hash.clone();
+            self.hash.clone_from(&s.hash);
         }
     }
 
@@ -230,7 +230,10 @@ mod tests {
         let mut head = ChainHead::genesis();
         let mut out = Vec::new();
         for i in 1..=n {
-            let o = head.seal(op(i, json!({"amount": i, "b": 1, "a": [1, {"y": 2, "x": 3}]})));
+            let o = head.seal(op(
+                i,
+                json!({"amount": i, "b": 1, "a": [1, {"y": 2, "x": 3}]}),
+            ));
             head.check_next(&o).unwrap();
             head.advance(&o);
             out.push(o);
@@ -306,7 +309,10 @@ mod tests {
     fn hash_is_stable_across_payload_key_order() {
         let a = op(1, json!({"a": 1, "b": 2}));
         let b = op(1, serde_json::from_str(r#"{"b":2,"a":1}"#).unwrap());
-        assert_eq!(link_hash(GENESIS_HASH, 1, &a), link_hash(GENESIS_HASH, 1, &b));
+        assert_eq!(
+            link_hash(GENESIS_HASH, 1, &a),
+            link_hash(GENESIS_HASH, 1, &b)
+        );
     }
 
     #[test]

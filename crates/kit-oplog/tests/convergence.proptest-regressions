@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc bd79e45deae38bc5178b701b9d555dfec5e5b0d3268d87a3ee1faac83eabfdab # shrinks to gens = [Rename(1, 12, 0), Rename(0, 12, 0)], seed = 1

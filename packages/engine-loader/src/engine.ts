@@ -1,7 +1,7 @@
-import type { AnyCommands, CommandMap, CommandName, Input, OpWire, Output } from './types';
 import { uuidv7 } from './ids';
 import { MemoryOpStore, type OpStore, openStore, type RemoteOp } from './store';
 import { civilDate, deviceTimeZone, nextDayBoundary, tzOffsetMinutes } from './time';
+import type { AnyCommands, CommandMap, CommandName, Input, OpWire, Output } from './types';
 import {
   type CommandDef,
   EngineError,
@@ -315,7 +315,9 @@ export class Engine<C extends CommandMap = AnyCommands> {
    * Import an export (or a bare ops array). Known ops are skipped; new ops are stored as local (pending
    * upload) and folded. Returns how many were new.
    */
-  async importJson(text: string): Promise<{ imported: number; skipped: number; errors: ApplyReport['errors'] }> {
+  async importJson(
+    text: string,
+  ): Promise<{ imported: number; skipped: number; errors: ApplyReport['errors'] }> {
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);

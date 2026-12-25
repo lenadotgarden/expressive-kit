@@ -12,13 +12,11 @@
 //! Delivery follows RFC 8030 (HTTP push), RFC 8291 (`aes128gcm` payload encryption, done by `web-push-native`) and
 //! RFC 8292 (VAPID, the ES256 JWT is built here with `p256`).
 
-use crate::domain::ServerApp;
 use crate::app::AppState;
+use crate::domain::ServerApp;
 use crate::domain::{LocalNow, Notification};
-use crate::auth::AuthInfo;
 use crate::error::{ApiError, ApiResult};
 use base64ct::{Base64UrlUnpadded, Encoding};
-use kit_registry::Scope;
 use kit_store::PushSubscription;
 use p256::ecdsa::{Signature, SigningKey, signature::Signer};
 use serde_json::json;
@@ -259,7 +257,10 @@ pub fn local_now<D: ServerApp>(app: &AppState<D>, now_ms: i64) -> LocalNow {
 }
 
 /// Notifications that are due now for the given preferences (what a poller would show).
-pub fn due_now<D: ServerApp>(app: &AppState<D>, prefs: &serde_json::Value) -> (LocalNow, Vec<Notification>) {
+pub fn due_now<D: ServerApp>(
+    app: &AppState<D>,
+    prefs: &serde_json::Value,
+) -> (LocalNow, Vec<Notification>) {
     let now = local_now(app, app.now());
     let items = app.with_log(|log| D::due_notifications(log, prefs, &now));
     (now, items)
@@ -393,12 +394,24 @@ mod tests {
     #[test]
     fn endpoints_are_restricted_to_browser_push_services() {
         assert!(check_endpoint("https://fcm.googleapis.com/fcm/send/abc", false).is_ok());
-        assert!(check_endpoint("https://updates.push.services.mozilla.com/wpush/v2/abc", false).is_ok());
+        assert!(
+            check_endpoint(
+                "https://updates.push.services.mozilla.com/wpush/v2/abc",
+                false
+            )
+            .is_ok()
+        );
         assert!(check_endpoint("https://web.push.apple.com/abc", false).is_ok());
         assert!(check_endpoint("http://fcm.googleapis.com/x", false).is_err());
         assert!(check_endpoint("https://evil.example/x", false).is_err());
         assert!(check_endpoint("https://fcm.googleapis.com.evil.example/x", false).is_err());
         assert!(check_endpoint("http://127.0.0.1:9/x", true).is_ok());
-        assert!(check_endpoint(&format!("https://fcm.googleapis.com/{}", "a".repeat(2000)), false).is_err());
+        assert!(
+            check_endpoint(
+                &format!("https://fcm.googleapis.com/{}", "a".repeat(2000)),
+                false
+            )
+            .is_err()
+        );
     }
 }

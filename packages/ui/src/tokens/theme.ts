@@ -15,14 +15,14 @@ export interface ThemeConfig {
   seed: string;
   variant: Variant;
   contrast: number;
-  areas?: readonly AccentDef[];
+  accents?: readonly AccentDef[];
 }
 
 export const DEFAULT_THEME: ThemeConfig = {
   seed: DEFAULT_SEED,
   variant: 'vibrant',
   contrast: 0,
-  areas: DEFAULT_ACCENTS,
+  accents: DEFAULT_ACCENTS,
 };
 
 export const THEME_STORAGE_KEY = 'kit.theme';
@@ -33,7 +33,7 @@ export const THEME_CSS_VERSION = 1;
 
 const cssCache = new Map<string, string>();
 const cssKey = (cfg: ThemeConfig) =>
-  `${cfg.seed}|${cfg.variant}|${cfg.contrast}|${(cfg.areas ?? DEFAULT_ACCENTS).map((a) => `${a.id}:${a.hex}`).join(',')}`;
+  `${cfg.seed}|${cfg.variant}|${cfg.contrast}|${(cfg.accents ?? DEFAULT_ACCENTS).map((a) => `${a.id}:${a.hex}`).join(',')}`;
 
 /** Seed the memo with CSS computed in an earlier session (same version, same config): a boot then skips the colour maths. */
 export function primeThemeCss(cfg: ThemeConfig, css: string): void {
@@ -52,10 +52,10 @@ export function themeCss(cfg: ThemeConfig = DEFAULT_THEME): string {
 }
 
 function computeThemeCss(cfg: ThemeConfig): string {
-  const areas = cfg.areas ?? DEFAULT_ACCENTS;
+  const accents = cfg.accents ?? DEFAULT_ACCENTS;
   const block = (dark: boolean) => {
     const map: ColorMap = buildScheme({ seed: cfg.seed, dark, variant: cfg.variant, contrast: cfg.contrast });
-    return `:root[data-theme=${dark ? 'dark' : 'light'}]{color-scheme:${dark ? 'dark' : 'light'};${schemeToCssVars(map)}${accentCssVars(cfg.seed, dark, areas)}}`;
+    return `:root[data-theme=${dark ? 'dark' : 'light'}]{color-scheme:${dark ? 'dark' : 'light'};${schemeToCssVars(map)}${accentCssVars(cfg.seed, dark, accents)}}`;
   };
   return `${block(false)}\n${block(true)}`;
 }

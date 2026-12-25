@@ -52,7 +52,7 @@
   <Section title="Side sheet" note="Modal side sheet for wide screens, slides from the end edge (mirrors in RTL).">
     <Button variant="tonal" onclick={() => (side = true)}>Open side sheet</Button>
     <SideSheet bind:open={side} title="Filters">
-      <p class="type-body-medium">Areas, schedules and status.</p>
+      <p class="type-body-medium">Sections and status.</p>
       {#snippet actions()}<Button variant="text" onclick={() => (side = false)}>Reset</Button><Button onclick={() => (side = false)}>Apply</Button>{/snippet}
     </SideSheet>
   </Section>

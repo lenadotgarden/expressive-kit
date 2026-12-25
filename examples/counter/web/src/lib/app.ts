@@ -1,4 +1,11 @@
-import { type ActOptions, Engine, SyncClient, attachEngine, bindApp, createAppState } from '@kit/engine-loader';
+import {
+  type ActOptions,
+  attachEngine,
+  bindApp,
+  createAppState,
+  Engine,
+  SyncClient,
+} from '@kit/engine-loader';
 import { screenActive } from '@kit/router';
 import { toast } from '@kit/ui';
 import type { CommandMap } from '../generated/types';

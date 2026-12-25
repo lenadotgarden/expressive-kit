@@ -487,8 +487,8 @@ impl<D: ServerApp> Inner<D> {
         idem: Option<&str>,
         confirmed: bool,
     ) -> ApiResult<Executed> {
-        let def =
-            Registry::<D::Domain>::get(name).ok_or_else(|| CoreError::UnknownCommand(name.to_owned()))?;
+        let def = Registry::<D::Domain>::get(name)
+            .ok_or_else(|| CoreError::UnknownCommand(name.to_owned()))?;
         Registry::<D::Domain>::check(
             def,
             auth.scope,

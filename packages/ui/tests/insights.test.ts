@@ -5,7 +5,6 @@ import ColorSwatch from '../src/viz/ColorSwatch.svelte';
 import { logCalendarCells, monthOf, shiftMonth } from '../src/viz/calendar-cells';
 import DotProgress from '../src/viz/DotProgress.svelte';
 import LogCalendar from '../src/viz/LogCalendar.svelte';
-import { sparkPath } from '../src/viz/logic';
 import StatTile from '../src/viz/StatTile.svelte';
 
 const live: Array<() => void> = [];
@@ -146,4 +145,3 @@ describe('StatTile, DotProgress, ColorSwatch', () => {
     expect(onclick).toHaveBeenCalled();
   });
 });
-

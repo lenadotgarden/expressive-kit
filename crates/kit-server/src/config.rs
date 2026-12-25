@@ -113,32 +113,145 @@ pub struct Opt {
 
 /// Every option, in help order.
 pub const OPTIONS: &[Opt] = &[
-    Opt { name: "data-dir", env: "DATA_DIR", kind: Kind::Value, help: "Directory holding the database (created if missing) [default: ./data]" },
-    Opt { name: "listen", env: "LISTEN", kind: Kind::Value, help: "Address to listen on [default: 127.0.0.1:3160]" },
-    Opt { name: "timezone", env: "TIMEZONE", kind: Kind::Value, help: "IANA time zone used to compute 'today' for commands [default: Europe/Paris]" },
-    Opt { name: "web-dir", env: "WEB_DIR", kind: Kind::Value, help: "Directory of the built web app to serve (SPA fallback to index.html)" },
-    Opt { name: "backup-dir", env: "BACKUP_DIR", kind: Kind::Value, help: "Directory of nightly backups [default: <data-dir>/backups]" },
-    Opt { name: "backup-keep", env: "BACKUP_KEEP", kind: Kind::Value, help: "Number of backups to keep [default: 30]" },
-    Opt { name: "backup-hour", env: "BACKUP_HOUR", kind: Kind::Value, help: "Local hour (0-23) of the nightly backup [default: 3]" },
-    Opt { name: "no-backup", env: "NO_BACKUP", kind: Kind::Switch, help: "Disable the nightly backup task" },
-    Opt { name: "cors-origins", env: "CORS_ORIGINS", kind: Kind::List, help: "Allowed CORS origins (comma separated). Empty = CORS closed" },
-    Opt { name: "log-json", env: "LOG_JSON", kind: Kind::Switch, help: "Emit logs as JSON lines" },
-    Opt { name: "bootstrap-token", env: "BOOTSTRAP_TOKEN", kind: Kind::Secret, help: "Admin token created (hashed) at startup, at least 32 characters" },
-    Opt { name: "rate-per-second", env: "RATE_PER_SECOND", kind: Kind::Value, help: "Sustained requests per second per token [default: 50]" },
-    Opt { name: "rate-burst", env: "RATE_BURST", kind: Kind::Value, help: "Burst size of the per-token rate limit [default: 200]" },
-    Opt { name: "max-ops", env: "MAX_OPS", kind: Kind::Value, help: "Most ops the database may hold (507 beyond) [default: 5000000]" },
-    Opt { name: "max-push-ops-per-day", env: "MAX_PUSH_OPS_PER_DAY", kind: Kind::Value, help: "Most new ops sync/push accepts per rolling 24 h [default: 200000]" },
-    Opt { name: "auth-fails-per-minute", env: "AUTH_FAILS_PER_MINUTE", kind: Kind::Value, help: "Failed authentications per client address per minute before it is blocked [default: 30]" },
-    Opt { name: "no-push", env: "NO_PUSH", kind: Kind::Switch, help: "Turn Web Push and the notification scheduler off" },
-    Opt { name: "push-contact", env: "PUSH_CONTACT", kind: Kind::Value, help: "VAPID contact (mailto: or https:)" },
-    Opt { name: "push-tick-seconds", env: "PUSH_TICK_SECONDS", kind: Kind::Value, help: "Seconds between two scheduler passes [default: 60]" },
-    Opt { name: "push-allow-any-endpoint", env: "PUSH_ALLOW_ANY_ENDPOINT", kind: Kind::Switch, help: "Accept any push endpoint URL (tests only)" },
-    Opt { name: "allowed-hosts", env: "ALLOWED_HOSTS", kind: Kind::List, help: "Host header allow-list (comma separated). Empty = any Host" },
-    Opt { name: "public-https-url", env: "PUBLIC_HTTPS_URL", kind: Kind::Value, help: "The https address of this same server, advertised in /api/v1/meta" },
+    Opt {
+        name: "data-dir",
+        env: "DATA_DIR",
+        kind: Kind::Value,
+        help: "Directory holding the database (created if missing) [default: ./data]",
+    },
+    Opt {
+        name: "listen",
+        env: "LISTEN",
+        kind: Kind::Value,
+        help: "Address to listen on [default: 127.0.0.1:3160]",
+    },
+    Opt {
+        name: "timezone",
+        env: "TIMEZONE",
+        kind: Kind::Value,
+        help: "IANA time zone used to compute 'today' for commands [default: Europe/Paris]",
+    },
+    Opt {
+        name: "web-dir",
+        env: "WEB_DIR",
+        kind: Kind::Value,
+        help: "Directory of the built web app to serve (SPA fallback to index.html)",
+    },
+    Opt {
+        name: "backup-dir",
+        env: "BACKUP_DIR",
+        kind: Kind::Value,
+        help: "Directory of nightly backups [default: <data-dir>/backups]",
+    },
+    Opt {
+        name: "backup-keep",
+        env: "BACKUP_KEEP",
+        kind: Kind::Value,
+        help: "Number of backups to keep [default: 30]",
+    },
+    Opt {
+        name: "backup-hour",
+        env: "BACKUP_HOUR",
+        kind: Kind::Value,
+        help: "Local hour (0-23) of the nightly backup [default: 3]",
+    },
+    Opt {
+        name: "no-backup",
+        env: "NO_BACKUP",
+        kind: Kind::Switch,
+        help: "Disable the nightly backup task",
+    },
+    Opt {
+        name: "cors-origins",
+        env: "CORS_ORIGINS",
+        kind: Kind::List,
+        help: "Allowed CORS origins (comma separated). Empty = CORS closed",
+    },
+    Opt {
+        name: "log-json",
+        env: "LOG_JSON",
+        kind: Kind::Switch,
+        help: "Emit logs as JSON lines",
+    },
+    Opt {
+        name: "bootstrap-token",
+        env: "BOOTSTRAP_TOKEN",
+        kind: Kind::Secret,
+        help: "Admin token created (hashed) at startup, at least 32 characters",
+    },
+    Opt {
+        name: "rate-per-second",
+        env: "RATE_PER_SECOND",
+        kind: Kind::Value,
+        help: "Sustained requests per second per token [default: 50]",
+    },
+    Opt {
+        name: "rate-burst",
+        env: "RATE_BURST",
+        kind: Kind::Value,
+        help: "Burst size of the per-token rate limit [default: 200]",
+    },
+    Opt {
+        name: "max-ops",
+        env: "MAX_OPS",
+        kind: Kind::Value,
+        help: "Most ops the database may hold (507 beyond) [default: 5000000]",
+    },
+    Opt {
+        name: "max-push-ops-per-day",
+        env: "MAX_PUSH_OPS_PER_DAY",
+        kind: Kind::Value,
+        help: "Most new ops sync/push accepts per rolling 24 h [default: 200000]",
+    },
+    Opt {
+        name: "auth-fails-per-minute",
+        env: "AUTH_FAILS_PER_MINUTE",
+        kind: Kind::Value,
+        help: "Failed authentications per client address per minute before it is blocked [default: 30]",
+    },
+    Opt {
+        name: "no-push",
+        env: "NO_PUSH",
+        kind: Kind::Switch,
+        help: "Turn Web Push and the notification scheduler off",
+    },
+    Opt {
+        name: "push-contact",
+        env: "PUSH_CONTACT",
+        kind: Kind::Value,
+        help: "VAPID contact (mailto: or https:)",
+    },
+    Opt {
+        name: "push-tick-seconds",
+        env: "PUSH_TICK_SECONDS",
+        kind: Kind::Value,
+        help: "Seconds between two scheduler passes [default: 60]",
+    },
+    Opt {
+        name: "push-allow-any-endpoint",
+        env: "PUSH_ALLOW_ANY_ENDPOINT",
+        kind: Kind::Switch,
+        help: "Accept any push endpoint URL (tests only)",
+    },
+    Opt {
+        name: "allowed-hosts",
+        env: "ALLOWED_HOSTS",
+        kind: Kind::List,
+        help: "Host header allow-list (comma separated). Empty = any Host",
+    },
+    Opt {
+        name: "public-https-url",
+        env: "PUBLIC_HTTPS_URL",
+        kind: Kind::Value,
+        help: "The https address of this same server, advertised in /api/v1/meta",
+    },
 ];
 
 fn truthy(v: &str) -> bool {
-    matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on" | "y" | "t")
+    matches!(
+        v.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on" | "y" | "t"
+    )
 }
 
 fn list(v: &str) -> Vec<String> {
@@ -164,17 +277,27 @@ impl Config {
             let bad = |what: &str| format!("--{} / {}: {what} (got `{raw}`)", o.name, o.env);
             match o.name {
                 "data-dir" => c.data_dir = PathBuf::from(&raw),
-                "listen" => c.listen = raw.clone(),
-                "timezone" => c.timezone = raw.clone(),
-                "web-dir" => c.web_dir = Some(PathBuf::from(&raw)).filter(|p| !p.as_os_str().is_empty()),
-                "backup-dir" => c.backup_dir = Some(PathBuf::from(&raw)).filter(|p| !p.as_os_str().is_empty()),
-                "backup-keep" => c.backup_keep = raw.parse().map_err(|_| bad("expected a number"))?,
+                "listen" => c.listen.clone_from(&raw),
+                "timezone" => c.timezone.clone_from(&raw),
+                "web-dir" => {
+                    c.web_dir = Some(PathBuf::from(&raw)).filter(|p| !p.as_os_str().is_empty());
+                }
+                "backup-dir" => {
+                    c.backup_dir = Some(PathBuf::from(&raw)).filter(|p| !p.as_os_str().is_empty());
+                }
+                "backup-keep" => {
+                    c.backup_keep = raw.parse().map_err(|_| bad("expected a number"))?;
+                }
                 "backup-hour" => c.backup_hour = raw.parse().map_err(|_| bad("expected 0-23"))?,
                 "no-backup" => c.no_backup = truthy(&raw),
                 "cors-origins" => c.cors_origins = list(&raw),
                 "log-json" => c.log_json = truthy(&raw),
-                "bootstrap-token" => c.bootstrap_token = Some(raw.clone()).filter(|s| !s.is_empty()),
-                "rate-per-second" => c.rate_per_second = raw.parse().map_err(|_| bad("expected a number"))?,
+                "bootstrap-token" => {
+                    c.bootstrap_token = Some(raw.clone()).filter(|s| !s.is_empty());
+                }
+                "rate-per-second" => {
+                    c.rate_per_second = raw.parse().map_err(|_| bad("expected a number"))?;
+                }
                 "rate-burst" => c.rate_burst = raw.parse().map_err(|_| bad("expected a number"))?,
                 "max-ops" => c.max_ops = raw.parse().map_err(|_| bad("expected a number"))?,
                 "max-push-ops-per-day" => {
@@ -184,13 +307,15 @@ impl Config {
                     c.auth_fails_per_minute = raw.parse().map_err(|_| bad("expected a number"))?;
                 }
                 "no-push" => c.no_push = truthy(&raw),
-                "push-contact" => c.push_contact = raw.clone(),
+                "push-contact" => c.push_contact.clone_from(&raw),
                 "push-tick-seconds" => {
                     c.push_tick_seconds = raw.parse().map_err(|_| bad("expected a number"))?;
                 }
                 "push-allow-any-endpoint" => c.push_allow_any_endpoint = truthy(&raw),
                 "allowed-hosts" => c.allowed_hosts = list(&raw),
-                "public-https-url" => c.public_https_url = Some(raw.clone()).filter(|s| !s.is_empty()),
+                "public-https-url" => {
+                    c.public_https_url = Some(raw.clone()).filter(|s| !s.is_empty());
+                }
                 _ => {}
             }
         }
@@ -284,7 +409,11 @@ mod tests {
         assert_eq!(c.allowed_hosts, vec!["a.ts.net", "127.0.0.1:9"]);
         assert!(c.no_push && !c.no_backup);
         assert_eq!(c.backup_hour, 4);
-        assert!(cfg(&[("RATE_BURST", "lots")]).unwrap_err().contains("rate-burst"));
+        assert!(
+            cfg(&[("RATE_BURST", "lots")])
+                .unwrap_err()
+                .contains("rate-burst")
+        );
     }
 
     #[test]
@@ -294,8 +423,15 @@ mod tests {
             let v = match o.kind {
                 Kind::Switch => "1",
                 Kind::List => "x",
-                _ if o.name.contains("rate") || o.name.contains("max") || o.name.contains("keep")
-                    || o.name.contains("hour") || o.name.contains("seconds") || o.name.contains("fails") => "7",
+                _ if o.name.contains("rate")
+                    || o.name.contains("max")
+                    || o.name.contains("keep")
+                    || o.name.contains("hour")
+                    || o.name.contains("seconds")
+                    || o.name.contains("fails") =>
+                {
+                    "7"
+                }
                 _ => "x",
             };
             let base = Config::default();
@@ -308,7 +444,9 @@ mod tests {
     #[test]
     fn clap_builds_with_a_prefix() {
         let cmd = clap::Command::new("x").args(options_as_args("DEMO"));
-        let m = cmd.try_get_matches_from(["x", "--listen", "1.2.3.4:5", "--no-push"]).unwrap();
+        let m = cmd
+            .try_get_matches_from(["x", "--listen", "1.2.3.4:5", "--no-push"])
+            .unwrap();
         let c = from_matches(&m).unwrap();
         assert_eq!(c.listen, "1.2.3.4:5");
         assert!(c.no_push);

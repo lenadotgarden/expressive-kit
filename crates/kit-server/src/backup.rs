@@ -1,7 +1,7 @@
 //! Backups: `VACUUM INTO` snapshots verified with `PRAGMA integrity_check`, rotation and the nightly task.
 
-use crate::domain::ServerApp;
 use crate::app::{AppState, Inner};
+use crate::domain::ServerApp;
 use crate::error::{ApiError, ApiResult};
 use serde::Serialize;
 use std::path::Path;
@@ -93,7 +93,11 @@ fn newest_backup_age_ms(dir: &Path, prefix: &str, now_ms: i64) -> Option<i64> {
     let newest = std::fs::read_dir(dir)
         .ok()?
         .filter_map(Result::ok)
-        .filter(|e| e.file_name().to_string_lossy().starts_with(&format!("{prefix}-")))
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with(&format!("{prefix}-"))
+        })
         .filter_map(|e| e.metadata().ok()?.modified().ok())
         .max()?;
     let ms = newest
