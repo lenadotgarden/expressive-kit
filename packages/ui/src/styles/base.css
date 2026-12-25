@@ -1,0 +1,228 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  font-family: var(--kit-font);
+  font-optical-sizing: auto;
+  -webkit-tap-highlight-color: transparent;
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+}
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font-size: 16px;
+  line-height: 24px;
+  letter-spacing: 0.5px;
+  overflow-wrap: anywhere;
+}
+:where(button, input, select, textarea) {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+:where(button) {
+  -webkit-appearance: none;
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+:where(button:disabled) {
+  cursor: default;
+}
+:where(h1, h2, h3, h4, p) {
+  margin: 0;
+}
+:focus-visible {
+  outline: 3px solid var(--kit-focus-ring);
+  outline-offset: 2px;
+}
+::selection {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+/* Quiet, tonal scrollbars instead of the grey platform arrows. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--md-sys-color-outline-variant) transparent;
+}
+
+/* Shared building blocks -------------------------------------------------------------------- */
+
+/* State layer: hover 8 %, focus/press 10 %. Gallery forces states with data-force="hover focus pressed". */
+.sl {
+  position: relative;
+  isolation: isolate;
+}
+.sl::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--m3e-motion-fast-effects-duration) var(--m3e-motion-fast-effects-easing);
+  z-index: -1;
+}
+@media (hover: hover) {
+  .sl:not(:disabled, [aria-disabled='true'], [data-loading]):hover::before {
+    opacity: var(--md-sys-state-hover);
+  }
+}
+.sl:not(:disabled, [aria-disabled='true'], [data-loading])[data-force~='hover']::before {
+  opacity: var(--md-sys-state-hover);
+}
+.sl:not(:disabled, [aria-disabled='true'], [data-loading]):is(:focus-visible, [data-force~='focus'])::before {
+  opacity: var(--md-sys-state-focus);
+}
+.sl:not(:disabled, [aria-disabled='true'], [data-loading]):is(
+  [data-pressed],
+  :active,
+  [data-force~='pressed']
+)::before {
+  opacity: var(--md-sys-state-pressed);
+}
+.sl[data-force~='focus'] {
+  outline: 3px solid var(--kit-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Touch target: visual size stays small, the hit area is at least 48x48. */
+.hit {
+  position: relative;
+}
+.hit::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  width: max(100%, var(--kit-touch));
+  height: max(100%, var(--kit-touch));
+}
+
+/* Sparkle ripple (see motion/actions.ts) */
+.kit-ripple-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+  contain: strict;
+}
+.kit-ripple {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, currentColor 24%, transparent) 0%,
+    color-mix(in srgb, currentColor 16%, transparent) 62%,
+    color-mix(in srgb, currentColor 6%, transparent) 100%
+  );
+  will-change: scale, opacity;
+}
+.kit-spark {
+  position: absolute;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px 1px currentColor;
+  translate: -50% -50%;
+  pointer-events: none;
+}
+
+.sr-only {
+  /* biome-ignore lint/complexity/noImportantStyles: utility must win over component positioning */
+  position: absolute !important;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Elevation helpers */
+.elev-0 {
+  box-shadow: var(--md-sys-elevation-0);
+}
+.elev-1 {
+  box-shadow: var(--md-sys-elevation-1);
+}
+.elev-2 {
+  box-shadow: var(--md-sys-elevation-2);
+}
+.elev-3 {
+  box-shadow: var(--md-sys-elevation-3);
+}
+.elev-4 {
+  box-shadow: var(--md-sys-elevation-4);
+}
+.elev-5 {
+  box-shadow: var(--md-sys-elevation-5);
+}
+
+/* Reduced motion: keep colour and opacity, drop loops and flourishes. `data-motion` is set by initMotion(). */
+html[data-motion='reduced'] .loop {
+  /* biome-ignore lint/complexity/noImportantStyles: reduced motion must beat every component animation */
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion='full']) .loop {
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion must beat every component animation */
+    animation: none !important;
+  }
+}
+
+.kit-particle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  margin: -5px 0 0 -5px;
+  pointer-events: none;
+  z-index: 5;
+}
+.kit-particle svg {
+  display: block;
+}
+
+/* "+10" chip flying from a check to a progress bar (see floatChip) */
+.kit-float-chip {
+  position: fixed;
+  z-index: 2600;
+  translate: -50% -50%;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--md-sys-color-tertiary);
+  color: var(--md-sys-color-on-tertiary);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--md-sys-color-shadow) 24%, transparent);
+}
+.kit-float-chip[data-tone='primary'] {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}

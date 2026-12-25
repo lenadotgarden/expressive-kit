@@ -1,0 +1,66 @@
+:root {
+  /* shape */
+  --md-sys-shape-corner-none: 0px;
+  --md-sys-shape-corner-extra-small: 4px;
+  --md-sys-shape-corner-small: 8px;
+  --md-sys-shape-corner-medium: 12px;
+  --md-sys-shape-corner-large: 16px;
+  --md-sys-shape-corner-large-increased: 20px;
+  --md-sys-shape-corner-extra-large: 28px;
+  --md-sys-shape-corner-extra-large-increased: 32px;
+  --md-sys-shape-corner-extra-extra-large: 48px;
+  --md-sys-shape-corner-full: 9999px;
+
+  /* state layers */
+  /* M3 says 8 %, which vanishes on pastel containers: 12 % reads as a hover on every surface tier */
+  --md-sys-state-hover: 0.12;
+  --md-sys-state-focus: 0.14;
+  --md-sys-state-pressed: 0.16;
+  --md-sys-state-dragged: 0.16;
+  --md-sys-state-disabled-content: 0.38;
+  --md-sys-state-disabled-container: 0.12;
+
+  /* elevation (shadow colour comes from the scheme, so dark vibrant surfaces get a tinted shadow) */
+  --md-sys-elevation-0: none;
+  --md-sys-elevation-1:
+    0 1px 2px color-mix(in srgb, var(--md-sys-color-shadow) 30%, transparent),
+    0 1px 3px 1px color-mix(in srgb, var(--md-sys-color-shadow) 15%, transparent);
+  --md-sys-elevation-2:
+    0 1px 2px color-mix(in srgb, var(--md-sys-color-shadow) 30%, transparent),
+    0 2px 6px 2px color-mix(in srgb, var(--md-sys-color-shadow) 15%, transparent);
+  --md-sys-elevation-3:
+    0 1px 3px color-mix(in srgb, var(--md-sys-color-shadow) 30%, transparent),
+    0 4px 8px 3px color-mix(in srgb, var(--md-sys-color-shadow) 15%, transparent);
+  --md-sys-elevation-4:
+    0 2px 3px color-mix(in srgb, var(--md-sys-color-shadow) 30%, transparent),
+    0 6px 10px 4px color-mix(in srgb, var(--md-sys-color-shadow) 15%, transparent);
+  --md-sys-elevation-5:
+    0 4px 4px color-mix(in srgb, var(--md-sys-color-shadow) 30%, transparent),
+    0 8px 12px 6px color-mix(in srgb, var(--md-sys-color-shadow) 15%, transparent);
+
+  /* layout */
+  --kit-touch: 48px;
+  --kit-space-1: 4px;
+  --kit-space-2: 8px;
+  --kit-space-3: 12px;
+  --kit-space-4: 16px;
+  --kit-space-5: 24px;
+  --kit-space-6: 32px;
+  --kit-space-7: 48px;
+  --kit-focus-ring: var(--md-sys-color-primary);
+  --kit-font: 'Roboto Flex', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  /* motion fallbacks (the official web curves) until initMotion() writes the exact spring curves inline */
+  --m3e-motion-fast-spatial-easing: cubic-bezier(0.42, 1.67, 0.21, 0.9);
+  --m3e-motion-fast-spatial-duration: 350ms;
+  --m3e-motion-default-spatial-easing: cubic-bezier(0.38, 1.21, 0.22, 1);
+  --m3e-motion-default-spatial-duration: 500ms;
+  --m3e-motion-slow-spatial-easing: cubic-bezier(0.39, 1.29, 0.35, 0.98);
+  --m3e-motion-slow-spatial-duration: 650ms;
+  --m3e-motion-fast-effects-easing: cubic-bezier(0.31, 0.94, 0.34, 1);
+  --m3e-motion-fast-effects-duration: 150ms;
+  --m3e-motion-default-effects-easing: cubic-bezier(0.34, 0.8, 0.34, 1);
+  --m3e-motion-default-effects-duration: 200ms;
+  --m3e-motion-slow-effects-easing: cubic-bezier(0.34, 0.88, 0.34, 1);
+  --m3e-motion-slow-effects-duration: 300ms;
+}

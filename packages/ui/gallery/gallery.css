@@ -1,0 +1,27 @@
+body {
+  overflow-x: hidden;
+}
+.g-page {
+  display: grid;
+  gap: 40px;
+  padding-block: 8px 96px;
+  min-width: 0;
+}
+.g-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 20px;
+  align-items: center;
+}
+.g-col {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+.g-cap {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.4px;
+  font-weight: 500;
+}

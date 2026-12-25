@@ -1,0 +1,31 @@
+.kit-tooltip {
+  position: fixed;
+  z-index: 2000;
+  max-width: 240px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--md-sys-color-inverse-surface);
+  color: var(--md-sys-color-inverse-on-surface);
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.4px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+/* Modal dialogs lock page scroll while open. */
+html:has(dialog[open]) {
+  overflow: hidden;
+}
+dialog.kit-dialog {
+  border: 0;
+  padding: 0;
+  margin: auto;
+  color: var(--md-sys-color-on-surface);
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+}
+dialog.kit-dialog::backdrop {
+  background: color-mix(in srgb, var(--md-sys-color-scrim) 32%, transparent);
+}

@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["vite/client", "node"],
+    "paths": {
+      "@kit/ui": ["./src/index.ts"]
+    }
+  },
+  "include": ["src", "gallery", "tests", "e2e", "scripts/**/*.ts", "playwright.config.ts", "*.d.ts"]
+}

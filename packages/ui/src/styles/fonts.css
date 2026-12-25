@@ -1,0 +1,18 @@
+/* Roboto Flex (OFL-1.1) subset: latin, axes wght 100-1000, wdth 50-125, opsz 8-48. */
+@font-face {
+  font-family: 'Roboto Flex';
+  font-style: normal;
+  font-weight: 100 1000;
+  font-stretch: 50% 125%;
+  font-display: swap;
+  src: url('../../static/fonts/RobotoFlex-latin.woff2') format('woff2');
+}
+
+/* Material Symbols Rounded (Apache-2.0) subset, axes FILL 0-1, wght 300-700. Rebuild: npm run icons. */
+@font-face {
+  font-family: 'Material Symbols Rounded';
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: block;
+  src: url('../../static/fonts/MaterialSymbolsRounded.woff2') format('woff2');
+}

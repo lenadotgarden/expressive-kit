@@ -1,0 +1,27 @@
+{
+  "name": "expressive-kit",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Shared kit: Rust crates (crates/) and Svelte packages (packages/) for local-first apps",
+  "workspaces": [
+    "packages/*",
+    "examples/counter/web"
+  ],
+  "scripts": {
+    "check": "npm run check --workspaces --if-present",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "test": "npm run test --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "e2e": "npm run e2e --workspaces --if-present",
+    "gallery": "npm run gallery -w @kit/ui"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "typescript": "~6.0.3"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}

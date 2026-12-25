@@ -1,0 +1,56 @@
+/* Size table shared by Button, IconButton, SplitButton, ButtonGroup (M3 Expressive: XS 32, S 40, M 56, L 96, XL 136). */
+[data-size='xs'] {
+  --h: 32px;
+  --icon: 20px;
+  --px: 12px;
+  --gap: 4px;
+  --r-sq: 12px;
+  --r-pr: 8px;
+  --bw: 1px;
+  --fs: 14px;
+  --lh: 20px;
+}
+[data-size='s'] {
+  --h: 40px;
+  --icon: 20px;
+  --px: 16px;
+  --gap: 8px;
+  --r-sq: 12px;
+  --r-pr: 8px;
+  --bw: 1px;
+  --fs: 14px;
+  --lh: 20px;
+}
+[data-size='m'] {
+  --h: 56px;
+  --icon: 24px;
+  --px: 24px;
+  --gap: 8px;
+  --r-sq: 16px;
+  --r-pr: 12px;
+  --bw: 1px;
+  --fs: 16px;
+  --lh: 24px;
+}
+[data-size='l'] {
+  --h: 96px;
+  --icon: 32px;
+  --px: 48px;
+  --gap: 12px;
+  --r-sq: 28px;
+  --r-pr: 16px;
+  --bw: 2px;
+  --fs: 24px;
+  --lh: 32px;
+}
+[data-size='xl'] {
+  --h: 136px;
+  --icon: 40px;
+  --px: 64px;
+  --gap: 16px;
+  --r-sq: 28px;
+  --r-pr: 16px;
+  --bw: 3px;
+  --fs: 32px;
+  --lh: 40px;
+}
