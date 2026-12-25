@@ -35,7 +35,7 @@ pub trait Domain: Sized + 'static {
     /// Typed op payloads (see [`op_kinds!`](crate::op_kinds)).
     type Payload: OpPayload;
     /// The folded state (entity tables, registers). `Default` is the empty state.
-    type State: Default + Clone;
+    type State: Default + Clone + Send + Sync;
 
     /// Fold one op into the state. Called once per new op id, after envelope checks. Reads of
     /// tombstones happen at query time through the [`OpLog`], never here.

@@ -1,0 +1,60 @@
+[package]
+name = "kit-server"
+description = "Generic axum backend for kit apps: REST + OpenAPI, MCP, auth scopes, pairing, sync with SSE, Web Push, verified backups, static web, CLI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["bundled"]
+bundled = ["kit-store/bundled"]
+# SQLCipher for the live database, see kit-store. CI only.
+sqlcipher = ["kit-store/sqlcipher"]
+# `Assets::from_rust_embed::<T>()`: serve a `rust_embed::RustEmbed` type declared by the app binary.
+embed-web = ["dep:rust-embed"]
+
+[dependencies]
+kit-hlc = { workspace = true, features = ["schemars", "openapi"] }
+kit-oplog = { workspace = true, features = ["schemars", "openapi"] }
+kit-registry = { workspace = true, features = ["schemars", "openapi"] }
+kit-store = { workspace = true, default-features = false }
+axum = { workspace = true }
+tokio = { workspace = true }
+tower = { workspace = true, features = ["util"] }
+tower-http = { workspace = true, features = ["compression-br", "timeout"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "server", "service", "server-graceful", "http1"] }
+utoipa = { workspace = true }
+utoipa-scalar = { workspace = true }
+rmcp = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+clap = { workspace = true }
+tower_governor = { workspace = true }
+rust-embed = { workspace = true, optional = true }
+tokio-stream = { workspace = true }
+futures = { workspace = true }
+web-push-native = { version = "0.6", default-features = false }
+p256 = { version = "0.14", features = ["ecdsa"] }
+base64ct = { version = "1", features = ["alloc"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+# the `ring` provider: aws-lc-rs (ureq default) does not link on the glibc-headed musl dev toolchain
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+http = "1"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { workspace = true, features = ["util"] }
