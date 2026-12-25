@@ -91,6 +91,17 @@ impl Harness {
     }
 
     pub fn in_dir(dir: TmpDir, tweak: impl FnOnce(&mut Config)) -> Self {
+        Self::built(dir, tweak, |b| b)
+    }
+
+    /// [`Harness::in_dir`] with a say in the server builder.
+    pub fn built(
+        dir: TmpDir,
+        tweak: impl FnOnce(&mut Config),
+        build: impl FnOnce(
+            kit_server::ServerBuilder<CounterApp>,
+        ) -> kit_server::ServerBuilder<CounterApp>,
+    ) -> Self {
         let mut cfg = Config {
             data_dir: dir.path().join("data"),
             no_backup: true,
@@ -103,8 +114,7 @@ impl Harness {
             let n = counter.fetch_add(1, Ordering::SeqCst);
             Id::from_u128(0x0190_0000_0000_7000_8000_0000_0000_0000 | (u128::from(n) << 32))
         });
-        let app = counter_server::builder()
-            .tier_budgets(kit_server::TierBudgets::default())
+        let app = build(counter_server::builder().tier_budgets(kit_server::TierBudgets::default()))
             .open(cfg, clock_of(&clock), ids)
             .expect("open app");
         let mk = |name: &str, scope: Scope| {

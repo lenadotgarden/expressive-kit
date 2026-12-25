@@ -188,8 +188,8 @@ expect_eq "mcp without token" "$(curl -s -o /dev/null -w '%{http_code}' -X POST 
 expect_eq "mcp with a foreign Origin" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/mcp" -H "Authorization: Bearer $WRITE" -H 'Origin: https://evil.example' -d '{}')" "403"
 INIT=$(mcp "$WRITE" initialize '{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}')
 expect_eq "initialize capabilities" "$(jq -r '.result.capabilities|keys|join(",")' <<<"$INIT")" "prompts,resources,tools"
-TOOLS=$(mcp "$WRITE" tools/list '{}')
-expect_eq "tools/list = the command table" "$(jq '.result.tools|length' <<<"$TOOLS")" "$(curl -s "$BASE/api/v1/openapi.json" | jq '[.paths|keys[]|select(startswith("/api/v1/commands/"))]|length')"
+TOOLS=$(mcp "$ADMIN" tools/list '{}')
+expect_eq "tools/list (admin) = the command table" "$(jq '.result.tools|length' <<<"$TOOLS")" "$(curl -s "$BASE/api/v1/openapi.json" | jq '[.paths|keys[]|select(startswith("/api/v1/commands/"))]|length')"
 expect_eq "tool $CREATE_CMD present" "$(jq -r --arg n "$CREATE_CMD" '[.result.tools[].name]|index($n)!=null' <<<"$TOOLS")" "true"
 CALL=$(mcp "$WRITE" tools/call "{\"name\":\"$CREATE_CMD\",\"arguments\":$CREATE_INPUT}")
 expect_eq "tools/call $CREATE_CMD isError" "$(jq -r '.result.isError // false' <<<"$CALL")" "false"

@@ -240,3 +240,89 @@ async fn commands_other_than_reads_land_in_the_append_only_access_log() {
         .unwrap_err();
     assert!(e.to_string().to_lowercase().contains("append"), "{e}");
 }
+
+// ---- backups: debounce after sealed facts, encryption hook, rotation -------------------------------
+
+struct Rot13File;
+impl kit_server::ArtifactEncryptor for Rot13File {
+    fn suffix(&self) -> &str {
+        "enc"
+    }
+    fn encrypt_file(&self, plain: &std::path::Path, out: &std::path::Path) -> std::io::Result<()> {
+        // a stand-in for age: not encryption, only proves the hook runs on the verified file
+        let bytes = std::fs::read(plain)?;
+        let mut v = b"ENC1".to_vec();
+        v.extend(bytes);
+        std::fs::write(out, v)
+    }
+}
+
+fn backups(dir: &std::path::Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .map(|r| {
+            r.filter_map(Result::ok)
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+#[tokio::test]
+async fn a_sealed_fact_triggers_one_debounced_encrypted_backup() {
+    let dir = crate::common::TmpDir::new("backup");
+    let bdir = dir.path().join("backups");
+    let b2 = bdir.clone();
+    let h = Harness::built(
+        dir,
+        move |c| {
+            c.no_backup = false;
+            c.backup_dir = Some(b2);
+        },
+        |b| {
+            b.artifact_encryptor(std::sync::Arc::new(Rot13File))
+                .backup_debounce(std::time::Duration::from_secs(60))
+        },
+    );
+    // two sealed facts inside the window...
+    for label in ["2026-b1", "2026-b2"] {
+        let r = h
+            .send(
+                Method::POST,
+                "/api/v1/commands/period_close",
+                Some(&h.admin),
+                Some(json!({"label": label})),
+                &[("idempotency-key", label)],
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.text());
+    }
+    assert!(h.app.0.backup_pending().is_some());
+    // ...nothing runs before the window is over
+    h.app.run_job("backup_soon").await.unwrap();
+    assert!(backups(&bdir).is_empty(), "{:?}", backups(&bdir));
+    h.clock.fetch_add(61_000, Ordering::SeqCst);
+    h.app.run_job("backup_soon").await.unwrap();
+    let files = backups(&bdir);
+    assert_eq!(files.len(), 1, "one backup for both facts: {files:?}");
+    assert!(files[0].ends_with(".enc"), "{files:?}");
+    assert!(
+        std::fs::read(bdir.join(&files[0]))
+            .unwrap()
+            .starts_with(b"ENC1")
+    );
+    assert!(h.app.0.backup_pending().is_none());
+}
+
+#[tokio::test]
+async fn tokens_with_an_expiry_stop_working() {
+    let h = Harness::new();
+    let s = generate_token("cnt_");
+    let mut t = NewToken::human("short", Scope::Read, &hash_token(&s), NOW);
+    t.expires_at = Some(NOW + 60_000);
+    h.app.store().create_token_with(&t).unwrap();
+    assert_eq!(h.get("/api/v1/meta", &s).await.status, 200);
+    h.clock.fetch_add(61_000, Ordering::SeqCst);
+    assert_eq!(h.get("/api/v1/meta", &s).await.status, 401);
+}
