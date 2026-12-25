@@ -1,0 +1,28 @@
+{
+  "name": "@kit/router",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "History router with overlay entries, last-tap-wins navigation, View Transition planning and a keep-alive tab pool (Svelte 5)",
+  "svelte": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": { "types": "./src/index.ts", "svelte": "./src/index.ts", "default": "./src/index.ts" }
+  },
+  "sideEffects": false,
+  "scripts": {
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "vitest run"
+  },
+  "peerDependencies": { "@kit/ui": "*", "svelte": "^5.46.4" },
+  "devDependencies": {
+    "@kit/ui": "*",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@types/node": "^26.6.12",
+    "jsdom": "*",
+    "svelte": "5.61.1",
+    "svelte-check": "4.8.1",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}

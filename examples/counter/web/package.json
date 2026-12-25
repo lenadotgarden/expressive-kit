@@ -1,0 +1,37 @@
+{
+  "name": "@kit/example-counter-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Counter example web app: @kit/ui + @kit/engine-loader + @kit/router over the counter domain compiled to WASM",
+  "scripts": {
+    "wasm": "node ../../../packages/engine-loader/scripts/build-wasm.mjs --crate counter-wasm --out ./wasm",
+    "gen:types": "node ../../../packages/engine-loader/scripts/gen-types.mjs --package counter-domain --out src/generated/types.ts",
+    "gen:types:check": "node ../../../packages/engine-loader/scripts/gen-types.mjs --package counter-domain --out src/generated/types.ts --check",
+    "predev": "node scripts/ensure-wasm.mjs",
+    "dev": "vite --host 127.0.0.1 --port 5174",
+    "prebuild": "node scripts/ensure-wasm.mjs",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4174 --strictPort",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "pretest": "node scripts/ensure-wasm.mjs",
+    "test": "vitest run",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@kit/engine-loader": "*",
+    "@kit/native-bridge": "*",
+    "@kit/router": "*",
+    "@kit/ui": "*"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@types/node": "^26.6.12",
+    "jsdom": "*",
+    "svelte": "5.61.1",
+    "svelte-check": "4.8.1",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}

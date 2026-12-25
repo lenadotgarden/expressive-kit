@@ -27,7 +27,7 @@ pub mod engine;
 pub mod model;
 pub mod registry;
 
-pub use catalog::{Catalog, CommandMeta, normalize_schema};
+pub use catalog::{Catalog, CommandMeta, normalize_schema, schema_document};
 pub use ctx::{CtxEnv, OpCtx};
 pub use registry::{
     CommandDef, CommandOutcome, CommandSet, ExecOpts, Idempotency, Registry, Scope, schema_of,

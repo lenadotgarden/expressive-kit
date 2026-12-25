@@ -121,6 +121,26 @@ impl Catalog {
     }
 }
 
+/// The command table with JSON Schemas as one pretty JSON document `{"commands": [{name, scope, description,
+/// mutation, input, output}]}`. Feeds the TypeScript type generator (`packages/engine-loader/scripts/gen-types.mjs`):
+/// an app exposes it from a tiny `examples/schemas.rs` (see `examples/counter`). Needs the `schemars` feature to
+/// carry real schemas.
+pub fn schema_document<D: CommandSet>() -> String {
+    let commands: Vec<Value> = Catalog::build::<D>()
+        .iter()
+        .map(|c| {
+            serde_json::json!({
+                "name": c.name,
+                "scope": c.scope.as_str(),
+                "description": c.description,
+                "input": c.input_schema,
+                "output": c.output_schema,
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&serde_json::json!({ "commands": commands })).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
