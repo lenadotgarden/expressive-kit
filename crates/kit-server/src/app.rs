@@ -10,16 +10,22 @@ use crate::auth::AuthInfo;
 use crate::config::Config;
 use crate::domain::{Payload, ServerApp};
 use crate::error::{ApiError, ApiResult};
-use crate::guard::{AuthGuard, StreamLimits};
+use crate::guard::{AuthGuard, StreamLimits, TierLimiter};
+use crate::metrics::Metrics;
+use crate::options::ServerOptions;
+use crate::scheduler::{Job, JobStat};
 use kit_hlc::Id;
 use kit_oplog::limits::{check_op, check_raw_envelope};
 use kit_oplog::{Applied, CoreError, Domain, Op, OpClass, OpLog, Origin};
-use kit_registry::{Catalog, CommandSet, CtxEnv, ExecOpts, Registry, Scope};
+use kit_registry::{Catalog, CommandSet, CtxEnv, ExecOpts, Registry, Scope, Tier};
 use kit_store::tokens::hash_token;
-use kit_store::{IdempotencyEntry, Store};
+use kit_store::{
+    CONFIRMATION_TTL_MS, ConfirmationStore, IdempotencyEntry, NewConfirmation, SnapshotMeta, Store,
+    StoreOptions,
+};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::collections::{HashMap, VecDeque};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use tokio::sync::watch;
@@ -128,6 +134,20 @@ pub struct Inner<D: ServerApp> {
     pub catalog: Catalog,
     /// Milliseconds the startup fold took.
     pub fold_ms: u128,
+    /// Runtime options (see [`ServerOptions`]).
+    pub options: ServerOptions<D>,
+    /// Prometheus metrics.
+    pub metrics: Metrics,
+    /// Every job the scheduler runs (the kit's and the app's).
+    pub jobs: Vec<Job<D>>,
+    /// What the scheduler knows about each job.
+    pub job_stats: Mutex<BTreeMap<String, JobStat>>,
+    /// Wakes the outbox runner when a command queued effects.
+    pub outbox_wake: Arc<tokio::sync::Notify>,
+    backup_pending: Mutex<Option<(i64, String)>>,
+    tier_limiter: TierLimiter,
+    snapshot_seq: AtomicI64,
+    started_ms: i64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -151,6 +171,11 @@ pub fn request_hash(name: &str, input: &Value) -> String {
     hash_token(&s)
 }
 
+/// Hash of a command input alone (what a confirmation is bound to).
+pub fn input_hash(input: &Value) -> String {
+    hash_token(&kit_oplog::canonical_json(input))
+}
+
 type DOp<D> = Op<Payload<D>>;
 
 impl<D: ServerApp> AppState<D> {
@@ -161,15 +186,30 @@ impl<D: ServerApp> AppState<D> {
 
     /// Like [`AppState::open`] with an explicit id source.
     pub fn open_with(config: Config, clock: Clock, ids: IdGen) -> anyhow::Result<Self> {
+        Self::open_with_options(config, clock, ids, ServerOptions::default())
+    }
+
+    /// Like [`AppState::open_with`] with the app's [`ServerOptions`] (what `ServerBuilder` collects).
+    pub fn open_with_options(
+        config: Config,
+        clock: Clock,
+        ids: IdGen,
+        options: ServerOptions<D>,
+    ) -> anyhow::Result<Self> {
         use anyhow::Context;
-        crate::error::set_problem_namespace(D::NAME);
+        if D::PROBLEM_URN_PREFIX.is_empty() {
+            crate::error::set_problem_namespace(D::NAME);
+        } else {
+            crate::error::set_problem_prefix(D::PROBLEM_URN_PREFIX);
+        }
+        kit_oplog::set_status_mapper(<D::Domain as Domain>::http_status);
         let tz = jiff::tz::TimeZone::get(&config.timezone)
             .with_context(|| format!("unknown time zone `{}`", config.timezone))?;
         anyhow::ensure!(
             (0..24).contains(&config.backup_hour),
             "backup hour must be 0-23"
         );
-        let store = Store::open(config.db_path_for(D::NAME)).context("opening the database")?;
+        let store = open_store::<D>(&config, &config.db_path_for(D::NAME))?;
         let device_str = store.meta_get_or_init("device_id", || ids().to_string())?;
         let device: Id = device_str
             .parse()
@@ -188,20 +228,38 @@ impl<D: ServerApp> AppState<D> {
         let t0 = std::time::Instant::now();
         let mut log = OpLog::<D::Domain>::new();
         let mut last = 0_i64;
-        let mut chain_error: Option<String> = None;
-        store.for_each_op::<Payload<D>>(|so| {
-            last = so.seq;
-            match log.apply(so.op, Origin::Replica) {
-                Ok(_) => {}
-                Err(e @ (CoreError::ChainBroken(_) | CoreError::SealedForbidden(_))) => {
-                    chain_error.get_or_insert_with(|| format!("seq {}: {e}", so.seq));
+        let mut snapshot_seq = 0_i64;
+        if <D::Domain as Domain>::SNAPSHOT_FORMAT != 0 {
+            match load_snapshot::<D>(&store) {
+                Ok(Some((l, seq))) => {
+                    tracing::info!(seq, "state restored from a snapshot");
+                    log = l;
+                    last = seq;
+                    snapshot_seq = seq;
                 }
-                Err(e) => {
-                    tracing::error!(seq = so.seq, error = %e, "skipping op that does not fold");
+                Ok(None) => {}
+                Err(e) => tracing::warn!(error = %e, "ignoring the snapshot, replaying the whole log"),
+            }
+        }
+        let mut chain_error: Option<String> = None;
+        loop {
+            let batch = store.ops_after::<Payload<D>>(last, 5_000)?;
+            let Some(top) = batch.last().map(|o| o.seq) else {
+                break;
+            };
+            for so in batch {
+                match log.apply(so.op, Origin::Replica) {
+                    Ok(_) => {}
+                    Err(e @ (CoreError::ChainBroken(_) | CoreError::SealedForbidden(_))) => {
+                        chain_error.get_or_insert_with(|| format!("seq {}: {e}", so.seq));
+                    }
+                    Err(e) => {
+                        tracing::error!(seq = so.seq, error = %e, "skipping op that does not fold");
+                    }
                 }
             }
-            Ok(())
-        })?;
+            last = top;
+        }
         if let Some(e) = chain_error {
             anyhow::bail!("the sealed op chain in the database is broken ({e}); refusing to start");
         }
@@ -231,6 +289,17 @@ impl<D: ServerApp> AppState<D> {
         let config_fails = config.auth_fails_per_minute;
         let (cursor_tx, _) = watch::channel(last);
         let (shutdown_tx, _) = watch::channel(false);
+        let mut options = options;
+        if options.rotation.is_none() && config.backup_monthly > 0 {
+            options.rotation = Some(crate::backup::RotationPolicy::new(
+                config.backup_keep,
+                config.backup_monthly,
+            ));
+        }
+        let mut jobs = crate::jobs::builtin::<D>(&config);
+        jobs.extend(options.jobs.iter().cloned());
+        let names: std::collections::BTreeSet<&str> = jobs.iter().map(|j| j.name.as_str()).collect();
+        anyhow::ensure!(names.len() == jobs.len(), "two jobs share a name");
         Ok(AppState(Arc::new(Inner {
             config,
             store,
@@ -250,6 +319,15 @@ impl<D: ServerApp> AppState<D> {
             vapid,
             catalog: Catalog::build::<D::Domain>(),
             fold_ms,
+            tier_limiter: TierLimiter::new(options.tier_budgets),
+            options,
+            metrics: Metrics::default(),
+            jobs,
+            job_stats: Mutex::new(BTreeMap::new()),
+            outbox_wake: Arc::new(tokio::sync::Notify::new()),
+            backup_pending: Mutex::new(None),
+            snapshot_seq: AtomicI64::new(snapshot_seq),
+            started_ms: now,
         })))
     }
 
@@ -357,6 +435,28 @@ impl<D: ServerApp> AppState<D> {
         .map_err(|e| ApiError::internal(&e))?
     }
 
+    /// Run a job by name once, now, and record the result (what the scheduler does at each tick; also for tests
+    /// and operator tooling). Returns the job's own error.
+    pub async fn run_job(&self, name: &str) -> anyhow::Result<()> {
+        let job = self
+            .0
+            .jobs
+            .iter()
+            .find(|j| j.name == name)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("no job named `{name}`"))?;
+        let started = self.now();
+        let t = std::time::Instant::now();
+        let res = (job.run)(self.clone()).await;
+        self.0.record_job(name, started, t.elapsed(), &res);
+        res
+    }
+
+    /// What the scheduler knows about each job.
+    pub fn job_stats(&self) -> BTreeMap<String, JobStat> {
+        lock(&self.0.job_stats).clone()
+    }
+
     /// Run blocking store work off the async threads.
     pub async fn blocking<T: Send + 'static>(
         &self,
@@ -444,6 +544,12 @@ impl<D: ServerApp> Inner<D> {
             }
             self.applied.store(last, Ordering::SeqCst);
         }
+        self.publish_cursor();
+        Ok(folded)
+    }
+
+    /// Tell SSE subscribers where the cursor is now.
+    fn publish_cursor(&self) {
         let now_cursor = self.applied.load(Ordering::SeqCst);
         self.cursor_tx.send_if_modified(|c| {
             if *c == now_cursor {
@@ -453,7 +559,6 @@ impl<D: ServerApp> Inner<D> {
                 true
             }
         });
-        Ok(folded)
     }
 
     /// Background reconciliation entry point.
@@ -478,7 +583,8 @@ impl<D: ServerApp> Inner<D> {
             .collect()
     }
 
-    /// Run one command (see [`AppState::execute`]).
+    /// Run one command (see [`AppState::execute`]): the whole policy of the registry (scope, tier, capability,
+    /// confirmation, entity scope, idempotency), then the read, prepare or commit path.
     pub fn execute_sync(
         &self,
         auth: &AuthInfo,
@@ -489,15 +595,53 @@ impl<D: ServerApp> Inner<D> {
     ) -> ApiResult<Executed> {
         let def = Registry::<D::Domain>::get(name)
             .ok_or_else(|| CoreError::UnknownCommand(name.to_owned()))?;
-        Registry::<D::Domain>::check(
-            def,
-            auth.scope,
-            ExecOpts {
-                confirmed,
-                has_idempotency_key: idem.is_some(),
-            },
-        )?;
-        if !def.is_mutation() {
+        let caller = auth.caller(ExecOpts {
+            confirmed,
+            has_idempotency_key: idem.is_some(),
+        });
+        let entity = input
+            .get("entity_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let res = self.execute_checked(def, &caller, auth, input, idem);
+        let outcome = match &res {
+            Ok(_) => "ok",
+            Err(e) if e.status == axum::http::StatusCode::FORBIDDEN => "denied",
+            Err(_) => "error",
+        };
+        self.metrics.inc(
+            "kit_commands_total",
+            "Commands run, by command, tier and outcome.",
+            &[("command", name), ("tier", def.tier.as_str()), ("outcome", outcome)],
+        );
+        if self.options.access_log && def.tier != Tier::Read {
+            let now = self.now();
+            if let Err(e) =
+                self.store
+                    .access_log_append(now, Some(auth.token_id), name, entity.as_deref(), outcome)
+            {
+                tracing::warn!(error = %e, "access log write failed");
+            }
+        }
+        res
+    }
+
+    fn execute_checked(
+        &self,
+        def: &kit_registry::CommandDef<D::Domain, <D::Domain as CommandSet>::Ctx>,
+        caller: &kit_registry::Caller,
+        auth: &AuthInfo,
+        input: Value,
+        idem: Option<&str>,
+    ) -> ApiResult<Executed> {
+        let name = def.name;
+        Registry::<D::Domain>::check_caller(def, caller)?;
+        Registry::<D::Domain>::check_entity(def, caller, &input)?;
+        self.charge_tier(auth.token_id, def.tier)?;
+        if def.tier == Tier::Prepare {
+            return self.prepare(def, caller, auth, input);
+        }
+        if def.tier == Tier::Read || !def.is_mutation() {
             let log = self.read_log();
             let ctx = <D::Domain as CommandSet>::ctx_from_env(&log, self.env(self.now()));
             let out = Registry::<D::Domain>::dispatch(&log, &ctx, name, input)?;
@@ -507,6 +651,15 @@ impl<D: ServerApp> Inner<D> {
                 cursor: self.applied.load(Ordering::SeqCst),
             });
         }
+
+        let mut confirmation: Option<(String, Option<String>)> = None;
+        let input = if def.consumes_confirmation {
+            let (merged, id, hash) = self.confirmation_input(name, &input)?;
+            confirmation = Some((id, hash));
+            merged
+        } else {
+            input
+        };
 
         let _g = lock(&self.gate);
         self.catch_up_locked()?;
@@ -530,30 +683,322 @@ impl<D: ServerApp> Inner<D> {
             let ctx = <D::Domain as CommandSet>::ctx_from_env(&log, self.env(now));
             Registry::<D::Domain>::dispatch(&log, &ctx, name, input)?
         };
+        let effects = outcome.effects;
         let ops = self.seal_batch(outcome.ops);
+        let sealed_any = ops.iter().any(|o| o.seal.is_some());
         let ids: Vec<String> = ops.iter().map(|o| o.id.to_string()).collect();
         let output = outcome.output;
-        let res = self.store.append_with(&ops, |r| {
-            let key = idem?;
-            let executed = Executed {
-                output: output.clone(),
-                ops_applied: ids.clone(),
-                cursor: r.cursor,
-            };
-            Some(IdempotencyEntry {
-                token_id: auth.token_id,
-                key: key.to_owned(),
-                request_hash: hash.clone(),
-                response: serde_json::to_string(&executed).unwrap_or_default(),
-                now,
-            })
-        })?;
-        self.catch_up_locked()?;
+
+        // 1. fold into memory through the undo log: a batch the domain refuses (or a chain that does not extend)
+        //    fails here, before anything is stored, and leaves the state exactly as it was.
+        let mut log = self.write_log();
+        let mut cp = log.checkpoint();
+        for op in &ops {
+            if let Err(e) = log.apply_tracked(op.clone(), Origin::Server, &mut cp) {
+                log.rollback(cp);
+                return Err(e.into());
+            }
+        }
+        // 2. persist ops, confirmation use, idempotency record and effects in one transaction
+        let stored = self.store.write(|tx| {
+            if let Some((id, hash)) = &confirmation {
+                tx.confirmation_consume(id, name, hash.as_deref(), now)?;
+            }
+            let r = tx.append_ops(&ops)?;
+            if let Some(key) = idem {
+                let executed = Executed {
+                    output: output.clone(),
+                    ops_applied: ids.clone(),
+                    cursor: r.cursor,
+                };
+                tx.idempotency_put(&IdempotencyEntry {
+                    token_id: auth.token_id,
+                    key: key.to_owned(),
+                    request_hash: hash.clone(),
+                    response: serde_json::to_string(&executed).unwrap_or_default(),
+                    now,
+                })?;
+            }
+            for e in &effects {
+                tx.outbox_enqueue(e, now)?;
+            }
+            Ok::<_, kit_store::Error>(r)
+        });
+        let res = match stored {
+            Ok(r) => r,
+            Err(e) => {
+                // 3. the database refused: take the batch back out of memory
+                log.rollback(cp);
+                return Err(e.into());
+            }
+        };
+        drop(cp); // committed: keep the folded state
+        let expected = self.applied.load(Ordering::SeqCst) + i64::try_from(res.accepted.len()).unwrap_or(0);
+        drop(log);
+        if res.cursor == expected {
+            self.applied.store(res.cursor, Ordering::SeqCst);
+            self.publish_cursor();
+        } else {
+            // another process wrote to the database in between: fold what we have not seen
+            self.catch_up_locked()?;
+        }
+        self.metrics.add(
+            "kit_ops_appended_total",
+            "Ops appended by commands.",
+            &[],
+            res.accepted.len() as f64,
+        );
+        if !effects.is_empty() {
+            self.outbox_wake.notify_one();
+        }
+        if sealed_any {
+            self.backup_soon("sealed ops written");
+        }
         Ok(Executed {
             output,
             ops_applied: ids,
             cursor: res.cursor,
         })
+    }
+
+    /// The input of a commit command that consumes a confirmation: the prepared input plus the id, after checking
+    /// that anything the caller sent besides the id is exactly what was prepared. Returns the merged input, the id
+    /// and the hash to verify at consumption.
+    fn confirmation_input(
+        &self,
+        command: &str,
+        input: &Value,
+    ) -> ApiResult<(Value, String, Option<String>)> {
+        let bad = |m: &str| ApiError::new(axum::http::StatusCode::UNPROCESSABLE_ENTITY, "bad_input", m);
+        let obj = input.as_object().ok_or_else(|| bad("the input must be a JSON object"))?;
+        let id = obj
+            .get("confirmation_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| bad("`confirmation_id` is required"))?
+            .to_owned();
+        let conf = self
+            .store
+            .peek(&id)?
+            .filter(|c| c.command == command)
+            .ok_or_else(|| ApiError::from(kit_store::Error::Confirmation(kit_store::ConfirmError::NotFound)))?;
+        let mut extra = obj.clone();
+        extra.remove("confirmation_id");
+        let hash = (!extra.is_empty()).then(|| input_hash(&Value::Object(extra)));
+        let mut merged = conf.input.as_object().cloned().unwrap_or_default();
+        merged.insert("confirmation_id".into(), Value::String(id.clone()));
+        Ok((Value::Object(merged), id, hash))
+    }
+
+    /// Run a `Prepare` command: dispatch it, store the confirmation (ten minutes, bound to the input) and add
+    /// it to the output; callers who cannot commit also get an `approval_url`.
+    fn prepare(
+        &self,
+        def: &kit_registry::CommandDef<D::Domain, <D::Domain as CommandSet>::Ctx>,
+        caller: &kit_registry::Caller,
+        auth: &AuthInfo,
+        input: Value,
+    ) -> ApiResult<Executed> {
+        let commit = def.prepares.ok_or_else(|| {
+            ApiError::internal(&format!("prepare command `{}` names no commit command", def.name))
+        })?;
+        let now = self.now();
+        let out = {
+            let log = self.read_log();
+            let ctx = <D::Domain as CommandSet>::ctx_from_env(&log, self.env(now));
+            Registry::<D::Domain>::dispatch(&log, &ctx, def.name, input.clone())?
+        };
+        if !out.ops.is_empty() {
+            return Err(ApiError::internal(&format!(
+                "prepare command `{}` produced ops; a prepare changes nothing",
+                def.name
+            )));
+        }
+        let id = (self.ids)().to_string();
+        let conf = self.store.create(&NewConfirmation {
+            id,
+            command: commit.to_owned(),
+            input_hash: input_hash(&input),
+            input,
+            preview: out.output.clone(),
+            token_id: auth.token_id,
+            now,
+            ttl_ms: CONFIRMATION_TTL_MS,
+        })?;
+        let mut info = json!({
+            "id": conf.id,
+            "command": commit,
+            "expires_at": conf.expires_at,
+            "input_hash": conf.input_hash,
+        });
+        if !caller.can_commit {
+            info["approval_url"] = Value::String(D::approval_url(
+                &conf.id,
+                self.config.public_https_url.as_deref(),
+            ));
+        }
+        let output = match out.output {
+            Value::Object(mut m) => {
+                if !caller.can_commit {
+                    m.insert("approval_url".into(), info["approval_url"].clone());
+                    m.insert("expires_at".into(), json!(conf.expires_at));
+                }
+                m.insert("confirmation".into(), info);
+                Value::Object(m)
+            }
+            other => json!({"preview": other, "confirmation": info}),
+        };
+        Ok(Executed {
+            output,
+            ops_applied: vec![],
+            cursor: self.applied.load(Ordering::SeqCst),
+        })
+    }
+
+    /// Per tier rate budget of the token (`429` with `Retry-After` when used up).
+    pub fn charge_tier(&self, token_id: i64, tier: Tier) -> ApiResult<()> {
+        self.tier_limiter
+            .check(token_id, tier, self.now())
+            .map_err(|wait| rate_limited(wait, "too many calls of this kind"))
+    }
+
+    /// The export budget of the token.
+    pub fn charge_export(&self, token_id: i64) -> ApiResult<()> {
+        self.tier_limiter
+            .check_export(token_id, self.now())
+            .map_err(|wait| rate_limited(wait, "exports are limited"))
+    }
+
+    /// Ask for a backup soon: coalesces every request inside the debounce window into one backup run by the
+    /// `backup_soon` job (event driven backups after sealed facts).
+    pub fn backup_soon(&self, reason: &str) {
+        if self.config.no_backup {
+            return;
+        }
+        let mut p = lock(&self.backup_pending);
+        if p.is_none() {
+            *p = Some((self.now() + self.options.backup_debounce_ms, reason.to_owned()));
+        }
+    }
+
+    /// When the pending event driven backup is due, and why.
+    pub fn backup_pending(&self) -> Option<(i64, String)> {
+        lock(&self.backup_pending).clone()
+    }
+
+    /// Take the pending backup request if it is due (the job calls it).
+    pub fn take_due_backup(&self) -> Option<String> {
+        let mut p = lock(&self.backup_pending);
+        match p.as_ref() {
+            Some((due, _)) if *due <= self.now() => p.take().map(|(_, r)| r),
+            _ => None,
+        }
+    }
+
+    /// Write a snapshot of the folded state now (domains with `SNAPSHOT_FORMAT != 0`). Returns the cursor it covers.
+    pub fn snapshot_now(&self) -> ApiResult<Option<i64>> {
+        if <D::Domain as Domain>::SNAPSHOT_FORMAT == 0 {
+            return Ok(None);
+        }
+        let _g = lock(&self.gate);
+        self.catch_up_locked()?;
+        let seq = self.applied.load(Ordering::SeqCst);
+        let (bytes, head) = {
+            let log = self.read_log();
+            (log.snapshot()?, log.chain_head().clone())
+        };
+        self.store.put_snapshot(
+            seq,
+            &bytes,
+            &SnapshotMeta {
+                format: <D::Domain as Domain>::SNAPSHOT_FORMAT,
+                created_at: self.now(),
+                extra: json!({"chain_seq": head.seq, "chain_hash": head.hash}),
+            },
+        )?;
+        self.store.snapshot_prune(3)?;
+        self.snapshot_seq.store(seq, Ordering::SeqCst);
+        Ok(Some(seq))
+    }
+
+    /// Write a snapshot when enough ops arrived since the last one.
+    pub fn snapshot_if_due(&self) -> ApiResult<Option<i64>> {
+        let since = self.applied.load(Ordering::SeqCst) - self.snapshot_seq.load(Ordering::SeqCst);
+        if since >= i64::try_from(self.options.snapshot_every_ops).unwrap_or(i64::MAX) {
+            self.snapshot_now()
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Routine cleaning: expired idempotency keys, pairing codes, confirmations, executed effects.
+    pub fn housekeeping(&self) -> ApiResult<()> {
+        let now = self.now();
+        self.store.purge_idempotency(now)?;
+        self.store.trim_idempotency(IDEMPOTENCY_MAX_ROWS)?;
+        self.store.purge_pairing(now)?;
+        self.store.purge(now - DAY_MS)?;
+        self.store.outbox_purge_done(now - 7 * DAY_MS)?;
+        Ok(())
+    }
+
+    /// Set the gauges and render the Prometheus text.
+    pub fn render_metrics(&self) -> String {
+        let m = &self.metrics;
+        m.set("kit_ops", "Ops held in memory.", &[], self.read_log().op_count() as f64);
+        m.set("kit_cursor", "Highest op sequence applied.", &[], self.applied.load(Ordering::SeqCst) as f64);
+        m.set("kit_chain_seq", "Length of the sealed chain.", &[], self.read_log().chain_head().seq as f64);
+        m.set("kit_fold_milliseconds", "Duration of the startup fold.", &[], self.fold_ms as f64);
+        m.set(
+            "kit_uptime_seconds",
+            "Seconds since the server opened its database.",
+            &[],
+            ((self.now() - self.started_ms) / 1000) as f64,
+        );
+        if let Ok(st) = self.store.outbox_stats() {
+            for (state, n) in [("pending", st.pending), ("done", st.done), ("dead", st.dead)] {
+                m.set("kit_outbox_rows", "Outbox rows by state.", &[("state", state)], n as f64);
+            }
+        }
+        for (name, st) in lock(&self.job_stats).iter() {
+            m.set(
+                "kit_job_last_run_timestamp_seconds",
+                "Start of the last run of a job.",
+                &[("job", name)],
+                st.last_run_ms.unwrap_or(0) as f64 / 1000.0,
+            );
+        }
+        m.render()
+    }
+
+    /// Record the result of one job run (stats, metrics, log line).
+    pub fn record_job(&self, name: &str, started_ms: i64, took: std::time::Duration, res: &anyhow::Result<()>) {
+        let mut stats = lock(&self.job_stats);
+        let st = stats.entry(name.to_owned()).or_default();
+        st.runs += 1;
+        st.last_run_ms = Some(started_ms);
+        st.last_duration_ms = Some(u64::try_from(took.as_millis()).unwrap_or(u64::MAX));
+        match res {
+            Ok(()) => {
+                st.last_ok = Some(true);
+                st.last_error = None;
+            }
+            Err(e) => {
+                st.failures += 1;
+                st.last_ok = Some(false);
+                st.last_error = Some(format!("{e:#}"));
+            }
+        }
+        drop(stats);
+        let outcome = if res.is_ok() { "ok" } else { "error" };
+        self.metrics.inc(
+            "kit_job_runs_total",
+            "Scheduled job runs by outcome.",
+            &[("job", name), ("outcome", outcome)],
+        );
+        match res {
+            Ok(()) => tracing::debug!(job = name, ms = u64::try_from(took.as_millis()).unwrap_or(0), "job done"),
+            Err(e) => tracing::warn!(job = name, error = %format!("{e:#}"), "job failed"),
+        }
     }
 
     /// Fail with 507 when storing `extra` more ops would pass `max_ops`.
@@ -651,7 +1096,7 @@ impl<D: ServerApp> Inner<D> {
                 if <D::Domain as Domain>::class(&op.kind) == OpClass::Sealed || op.seal.is_some() {
                     reject(
                         sid,
-                        "sealed_forbidden",
+                        D::SEALED_REJECT_CODE,
                         "sealed ops can only be appended by the server".into(),
                     );
                     continue;
@@ -669,7 +1114,11 @@ impl<D: ServerApp> Inner<D> {
                         "an op with this id exists with different content".into(),
                     ),
                     None => {
-                        if let Err(e) = <D::Domain as Domain>::validate(&log, &op, Origin::Client) {
+                        if let Err(e) = <D::Domain as Domain>::validate(&log, &op, Origin::Client)
+                            .and_then(|()| {
+                                <D::Domain as Domain>::validate_op(log.state(), &op, OpClass::Draft)
+                            })
+                        {
                             reject(sid, e.code(), e.to_string());
                             continue;
                         }
@@ -713,4 +1162,66 @@ impl<D: ServerApp> Inner<D> {
         let r = kit_oplog::verify_chain(log.ops())?;
         Ok((r.len, r.head.hash))
     }
+}
+
+/// The database options of an app: key from the configured file or credential, the app's migrations.
+pub fn store_options<D: ServerApp>(config: &Config) -> anyhow::Result<StoreOptions> {
+    use kit_store::KeySource;
+    let source = match (&config.key_file, &config.key_credential) {
+        (Some(f), _) => Some(KeySource::File(f.clone())),
+        (None, Some(c)) => Some(KeySource::Credential(c.clone())),
+        (None, None) => None,
+    };
+    let key = source
+        .map(|s| kit_store::key::read_key(&s))
+        .transpose()
+        .map_err(|e| anyhow::anyhow!("reading the database key: {e}"))?;
+    Ok(StoreOptions {
+        key,
+        app_migrations: D::store_migrations(),
+    })
+}
+
+/// Open the database at `path` the way the server does (key, app migrations).
+pub fn open_store<D: ServerApp>(config: &Config, path: &std::path::Path) -> anyhow::Result<Store> {
+    use anyhow::Context;
+    Store::open_with(path, &store_options::<D>(config)?).context("opening the database")
+}
+
+fn load_snapshot<D: ServerApp>(store: &Store) -> anyhow::Result<Option<(OpLog<D::Domain>, i64)>> {
+    let Some(snap) = store.latest_snapshot()? else {
+        return Ok(None);
+    };
+    if snap.meta.format != <D::Domain as Domain>::SNAPSHOT_FORMAT || snap.seq > store.cursor()? {
+        return Ok(None);
+    }
+    // the snapshot must be anchored in this database: the sealed link it was taken at has to be there
+    let seq = snap.meta.extra["chain_seq"].as_i64().unwrap_or(0);
+    if seq > 0 {
+        let want = snap.meta.extra["chain_hash"].as_str().unwrap_or_default().to_owned();
+        let have: Option<String> = store.read(|c| {
+            use rusqlite::OptionalExtension;
+            Ok::<_, kit_store::Error>(
+                c.query_row("SELECT seal_hash FROM ops WHERE seal_seq = ?1", [seq], |r| r.get(0))
+                    .optional()?,
+            )
+        })?;
+        if have.as_deref() != Some(want.as_str()) {
+            anyhow::bail!("the snapshot does not match the sealed chain of this database");
+        }
+    }
+    let log = OpLog::<D::Domain>::from_snapshot(&snap.bytes)?;
+    Ok(Some((log, snap.seq)))
+}
+
+fn rate_limited(wait_s: u64, what: &str) -> ApiError {
+    let mut e = ApiError::new(
+        axum::http::StatusCode::TOO_MANY_REQUESTS,
+        "rate_limited",
+        format!("{what}, retry in {wait_s}s"),
+    );
+    if let Ok(v) = axum::http::HeaderValue::from_str(&wait_s.max(1).to_string()) {
+        e.headers.push((axum::http::header::RETRY_AFTER, v));
+    }
+    e
 }

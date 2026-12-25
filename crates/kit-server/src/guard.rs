@@ -19,6 +19,59 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Per token, per tier fixed window budgets (see [`crate::options::TierBudgets`]).
+#[derive(Debug)]
+pub struct TierLimiter {
+    budgets: crate::options::TierBudgets,
+    seen: Mutex<HashMap<(i64, u8), (i64, u32)>>,
+}
+
+impl TierLimiter {
+    /// A limiter with the given budgets.
+    pub fn new(budgets: crate::options::TierBudgets) -> Self {
+        Self {
+            budgets,
+            seen: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn charge(&self, token: i64, group: u8, budget: Option<crate::options::Budget>, now: i64) -> Result<(), u64> {
+        let Some(b) = budget else {
+            return Ok(());
+        };
+        let mut seen = lock(&self.seen);
+        if seen.len() >= MAX_TRACKED {
+            seen.retain(|_, (start, _)| now - *start < 60_000);
+        }
+        let e = seen.entry((token, group)).or_insert((now, 0));
+        if now - e.0 >= b.window_ms {
+            *e = (now, 0);
+        }
+        if e.1 >= b.limit {
+            return Err(u64::try_from((b.window_ms - (now - e.0) + 999) / 1000).unwrap_or(1).max(1));
+        }
+        e.1 += 1;
+        Ok(())
+    }
+
+    /// Charge one call of `tier`; `Err(retry_after_seconds)` when the budget of its group is used up.
+    pub fn check(&self, token: i64, tier: kit_registry::Tier, now: i64) -> Result<(), u64> {
+        use kit_registry::Tier;
+        let (group, budget) = match tier {
+            Tier::Read => (0, self.budgets.read),
+            Tier::Draft => (1, self.budgets.draft),
+            Tier::Prepare | Tier::Commit => (2, self.budgets.prepare_commit),
+            Tier::Admin | Tier::External => (3, self.budgets.admin),
+        };
+        self.charge(token, group, budget, now)
+    }
+
+    /// Charge one export.
+    pub fn check_export(&self, token: i64, now: i64) -> Result<(), u64> {
+        self.charge(token, 4, self.budgets.export, now)
+    }
+}
+
 /// Fixed-window counter of failed authentications per client address.
 #[derive(Debug)]
 pub struct AuthGuard {

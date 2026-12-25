@@ -6,6 +6,7 @@ use crate::app::{AppState, system_clock};
 use crate::backup;
 use crate::config::{Config, from_matches, options_as_args};
 use crate::domain::{Payload, ServerApp};
+use crate::options::ServerOptions;
 use anyhow::{Context, Result, bail};
 use clap::{Arg, ArgAction, Command};
 use kit_registry::Scope;
@@ -26,20 +27,76 @@ pub fn parse_scope(s: &str) -> Result<Scope> {
     Scope::parse(s).with_context(|| format!("unknown scope `{s}` (expected read, write or admin)"))
 }
 
+/// What `token create` was asked for.
+#[derive(Debug, Clone)]
+pub struct TokenRequest {
+    /// Label.
+    pub name: String,
+    /// Scope.
+    pub scope: Scope,
+    /// Principal kind.
+    pub kind: kit_registry::CallerKind,
+    /// Commit right; `None` = humans may commit, agents and integrations may not.
+    pub can_commit: Option<bool>,
+    /// Entity limit.
+    pub entities: Vec<String>,
+    /// Integration capabilities.
+    pub capabilities: Vec<String>,
+    /// Lifetime in days.
+    pub expires_in_days: Option<u32>,
+    /// Address allow-list (IPs or CIDR blocks).
+    pub ip_allowlist: Vec<String>,
+}
+
+impl TokenRequest {
+    /// A plain human token with the scope, like before the token model grew.
+    pub fn simple(name: &str, scope: Scope) -> Self {
+        TokenRequest {
+            name: name.to_owned(),
+            scope,
+            kind: kit_registry::CallerKind::Human,
+            can_commit: None,
+            entities: Vec::new(),
+            capabilities: Vec::new(),
+            expires_in_days: None,
+            ip_allowlist: Vec::new(),
+        }
+    }
+}
+
 /// `token create`: prints the secret on stdout (once), details on stderr.
 pub fn token_create<D: ServerApp>(cfg: &Config, name: &str, scope: Scope) -> Result<()> {
+    token_create_with::<D>(cfg, &TokenRequest::simple(name, scope))
+}
+
+/// [`token_create`] with the whole token model.
+pub fn token_create_with<D: ServerApp>(cfg: &Config, r: &TokenRequest) -> Result<()> {
     anyhow::ensure!(
-        !name.trim().is_empty() && name.chars().count() <= 80,
+        !r.name.trim().is_empty() && r.name.chars().count() <= 80,
         "name must be 1-80 characters"
     );
-    let store = Store::open(cfg.db_path_for(D::NAME))?;
+    let store = crate::app::open_store::<D>(cfg, &cfg.db_path_for(D::NAME))?;
     let secret = generate_token(D::TOKEN_PREFIX);
-    let rec = store.create_token(name.trim(), scope, &hash_token(&secret), system_clock()())?;
+    let now = system_clock()();
+    let mut t = kit_store::NewToken::human(r.name.trim(), r.scope, &hash_token(&secret), now);
+    t.kind = r.kind;
+    t.can_commit = r
+        .can_commit
+        .unwrap_or(r.kind == kit_registry::CallerKind::Human);
+    t.entities.clone_from(&r.entities);
+    t.capabilities.clone_from(&r.capabilities);
+    t.ip_allowlist.clone_from(&r.ip_allowlist);
+    t.expires_at = r
+        .expires_in_days
+        .map(|d| now + i64::from(d) * 86_400_000);
+    let rec = store.create_token_with(&t)?;
     eprintln!(
-        "token #{} `{}` ({}) created. It is shown only once; only its SHA-256 is stored.",
+        "token #{} `{}` ({}, {}, commit {}) created. It is shown only once; only its SHA-256 is stored.",
         rec.id,
         rec.name,
-        rec.scope.as_str()
+        rec.scope.as_str(),
+        rec.kind.as_str(),
+        if rec.can_commit { "allowed" } else { "denied" }
     );
     println!("{secret}");
     Ok(())
@@ -47,7 +104,7 @@ pub fn token_create<D: ServerApp>(cfg: &Config, name: &str, scope: Scope) -> Res
 
 /// `token list`.
 pub fn token_list<D: ServerApp>(cfg: &Config) -> Result<()> {
-    let store = Store::open(cfg.db_path_for(D::NAME))?;
+    let store = crate::app::open_store::<D>(cfg, &cfg.db_path_for(D::NAME))?;
     println!(
         "{:<4} {:<20} {:<6} {:<21} {:<21} STATUS",
         "ID", "NAME", "SCOPE", "CREATED", "LAST USED"
@@ -69,7 +126,7 @@ pub fn token_list<D: ServerApp>(cfg: &Config) -> Result<()> {
 
 /// `token revoke <id>`.
 pub fn token_revoke<D: ServerApp>(cfg: &Config, id: i64) -> Result<()> {
-    let store = Store::open(cfg.db_path_for(D::NAME))?;
+    let store = crate::app::open_store::<D>(cfg, &cfg.db_path_for(D::NAME))?;
     if store.revoke_token(id, system_clock()())? {
         eprintln!("token #{id} revoked");
         Ok(())
@@ -85,7 +142,7 @@ pub fn pair<D: ServerApp>(cfg: &Config, ttl_seconds: u32, origin: Option<&str>) 
         (1..=PAIR_TTL_ADMIN_MAX_S).contains(&ttl_seconds),
         "ttl must be between 1 and {PAIR_TTL_ADMIN_MAX_S} seconds"
     );
-    let store = Store::open(cfg.db_path_for(D::NAME))?;
+    let store = crate::app::open_store::<D>(cfg, &cfg.db_path_for(D::NAME))?;
     let now = system_clock()();
     let code = generate_pairing_code();
     // created_by 0: the operator, not a token
@@ -105,7 +162,7 @@ pub fn pair<D: ServerApp>(cfg: &Config, ttl_seconds: u32, origin: Option<&str>) 
 
 /// `backup [--out file]`: a verified copy (integrity check) and rotation.
 pub fn backup_now<D: ServerApp>(cfg: &Config, out: Option<&Path>) -> Result<()> {
-    let store = Store::open(cfg.db_path_for(D::NAME))?;
+    let store = crate::app::open_store::<D>(cfg, &cfg.db_path_for(D::NAME))?;
     let now = system_clock()();
     if let Some(p) = out {
         let r = store.backup_verified(p)?;
@@ -180,7 +237,7 @@ pub fn restore<D: ServerApp>(cfg: &Config, file: &Path, force: bool) -> Result<(
 
 /// `export [--out file]`.
 pub fn export<D: ServerApp>(cfg: &Config, out: Option<&Path>) -> Result<()> {
-    let store = Store::open(cfg.db_path_for(D::NAME))?;
+    let store = crate::app::open_store::<D>(cfg, &cfg.db_path_for(D::NAME))?;
     let device = store.meta_get("device_id")?.unwrap_or_default();
     let doc =
         export_doc::<D>(&store, &device, system_clock()()).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -234,7 +291,7 @@ pub async fn import<D: ServerApp>(cfg: &Config, file: &Path) -> Result<()> {
 
 /// `verify`: re-verify the database (integrity check and the sealed hash chain). Exit code 1 on failure.
 pub fn verify<D: ServerApp>(cfg: &Config) -> Result<()> {
-    let store = Store::open(cfg.db_path_for(D::NAME))?;
+    let store = crate::app::open_store::<D>(cfg, &cfg.db_path_for(D::NAME))?;
     store.quick_check()?;
     let r = store
         .verify_chain::<Payload<D>>()
@@ -323,7 +380,22 @@ pub async fn serve<D: ServerApp>(
     cfg: Config,
     embedded: Option<crate::web::EmbeddedGet>,
 ) -> Result<()> {
-    let app = AppState::<D>::open(cfg.clone(), system_clock())?;
+    let opts = ServerOptions {
+        embedded,
+        ..ServerOptions::default()
+    };
+    serve_with::<D>(cfg, opts).await
+}
+
+/// [`serve`] with the app's [`ServerOptions`].
+pub async fn serve_with<D: ServerApp>(cfg: Config, opts: ServerOptions<D>) -> Result<()> {
+    let embedded = opts.embedded;
+    let app = AppState::<D>::open_with_options(
+        cfg.clone(),
+        system_clock(),
+        std::sync::Arc::new(crate::app::new_id),
+        opts,
+    )?;
     let router = crate::build_router_with(app.clone(), embedded);
     let listener = tokio::net::TcpListener::bind(&cfg.listen)
         .await
@@ -337,8 +409,8 @@ pub async fn serve<D: ServerApp>(
         "{}-server started",
         D::NAME
     );
-    let reconciler = crate::spawn_reconciler(app.clone());
-    let nightly = (!cfg.no_backup).then(|| backup::spawn_nightly(app.clone()));
+    crate::jobs::startup_backup(&app).await;
+    let jobs = crate::scheduler::spawn(&app);
     let pusher = app
         .0
         .vapid
@@ -357,9 +429,8 @@ pub async fn serve<D: ServerApp>(
         crate::serve::HEADER_READ_TIMEOUT,
     )
     .await?;
-    reconciler.abort();
-    if let Some(n) = nightly {
-        n.abort();
+    for j in jobs {
+        j.abort();
     }
     if let Some(r) = pusher {
         r.abort();
@@ -373,8 +444,13 @@ pub async fn serve<D: ServerApp>(
 
 /// The `clap` command of an app's server binary.
 pub fn command<D: ServerApp>() -> Command {
+    command_with::<D>(&[])
+}
+
+/// [`command`] plus the app's extra subcommands.
+pub fn command_with<D: ServerApp>(extra: &[crate::options::ExtraCommand]) -> Command {
     let name: &'static str = Box::leak(format!("{}-server", D::NAME).into_boxed_str());
-    Command::new(name)
+    let mut cmd = Command::new(name)
         .version(env!("CARGO_PKG_VERSION"))
         .about(format!("{} backend: REST + OpenAPI, MCP, sync, backups, static web", D::TITLE))
         .args(options_as_args(D::ENV_PREFIX))
@@ -387,7 +463,13 @@ pub fn command<D: ServerApp>() -> Command {
                     Command::new("create")
                         .about("Create a token; the secret is printed once on stdout")
                         .arg(Arg::new("name").long("name").required(true))
-                        .arg(Arg::new("scope").long("scope").default_value("write").help("read, write or admin")),
+                        .arg(Arg::new("scope").long("scope").default_value("write").help("read, write or admin"))
+                        .arg(Arg::new("kind").long("kind").default_value("human").help("human, agent or integration"))
+                        .arg(Arg::new("can-commit").long("can-commit").value_parser(clap::builder::BoolishValueParser::new()).help("may run commit tier commands (default: yes for humans, no otherwise)"))
+                        .arg(Arg::new("entities").long("entities").value_delimiter(',').help("limit the token to these entity ids"))
+                        .arg(Arg::new("capabilities").long("capabilities").value_delimiter(',').help("integration capabilities"))
+                        .arg(Arg::new("expires-in-days").long("expires-in-days").value_parser(clap::value_parser!(u32)))
+                        .arg(Arg::new("ip-allow").long("ip-allow").value_delimiter(',').help("allowed client addresses (IP or CIDR)")),
                 )
                 .subcommand(Command::new("list").about("List tokens"))
                 .subcommand(
@@ -429,7 +511,11 @@ pub fn command<D: ServerApp>() -> Command {
             Command::new("healthcheck")
                 .about("Exit 0 when the server answers /healthz (container HEALTHCHECK)")
                 .arg(Arg::new("addr").long("addr").help("host:port to probe (default: the configured listen address)")),
-        )
+        );
+    for c in extra {
+        cmd = cmd.subcommand(c.command.clone());
+    }
+    cmd
 }
 
 /// The whole `main` of an app's server binary: parse the command line, run the subcommand.
@@ -443,17 +529,25 @@ pub async fn run_from<D: ServerApp>(
     embedded: Option<crate::web::EmbeddedGet>,
     args: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Result<()> {
-    let m = command::<D>().get_matches_from(args);
+    let opts = ServerOptions {
+        embedded,
+        ..ServerOptions::default()
+    };
+    run_with::<D>(opts, args).await
+}
+
+/// [`run_from`] with the app's [`ServerOptions`] (what `ServerBuilder::run` calls).
+pub async fn run_with<D: ServerApp>(
+    opts: ServerOptions<D>,
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Result<()> {
+    let m = command_with::<D>(&opts.commands).get_matches_from(args);
     let config = from_matches(&m).map_err(|e| anyhow::anyhow!(e))?;
     init_logging(config.log_json);
     match m.subcommand() {
-        None | Some(("serve", _)) => serve::<D>(config, embedded).await,
+        None | Some(("serve", _)) => serve_with::<D>(config, opts).await,
         Some(("token", t)) => match t.subcommand() {
-            Some(("create", a)) => token_create::<D>(
-                &config,
-                a.get_one::<String>("name").map_or("", String::as_str),
-                parse_scope(a.get_one::<String>("scope").map_or("write", String::as_str))?,
-            ),
+            Some(("create", a)) => token_create_with::<D>(&config, &token_request(a)?),
             Some(("list", _)) => token_list::<D>(&config),
             Some(("revoke", a)) => {
                 token_revoke::<D>(&config, *a.get_one::<i64>("id").unwrap_or(&0))
@@ -496,6 +590,31 @@ pub async fn run_from<D: ServerApp>(
         Some(("healthcheck", a)) => {
             healthcheck(&config, a.get_one::<String>("addr").map(String::as_str)).await
         }
-        Some((other, _)) => bail!("unknown command `{other}`"),
+        Some((other, sub)) => {
+            let Some(c) = opts.commands.iter().find(|c| c.command.get_name() == other) else {
+                bail!("unknown command `{other}`");
+            };
+            (c.run)(config, sub.clone()).await
+        }
     }
+}
+
+fn token_request(a: &clap::ArgMatches) -> Result<TokenRequest> {
+    let list = |k: &str| -> Vec<String> {
+        a.get_many::<String>(k)
+            .map(|v| v.cloned().collect())
+            .unwrap_or_default()
+    };
+    let kind = a.get_one::<String>("kind").map_or("human", String::as_str);
+    Ok(TokenRequest {
+        name: a.get_one::<String>("name").cloned().unwrap_or_default(),
+        scope: parse_scope(a.get_one::<String>("scope").map_or("write", String::as_str))?,
+        kind: kit_registry::CallerKind::parse(kind)
+            .with_context(|| format!("unknown kind `{kind}` (expected human, agent or integration)"))?,
+        can_commit: a.get_one::<bool>("can-commit").copied(),
+        entities: list("entities"),
+        capabilities: list("capabilities"),
+        expires_in_days: a.get_one::<u32>("expires-in-days").copied(),
+        ip_allowlist: list("ip-allow"),
+    })
 }

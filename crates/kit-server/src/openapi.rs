@@ -239,6 +239,25 @@ fn operation(
         "parameters": params,
         "responses": responses(c, output_ref),
     });
+    // Extensions appear only when a command uses them, so an app that does not (Lilac) keeps its document unchanged.
+    if c.tier != kit_registry::Tier::default_for(c.scope) {
+        op["x-kit-tier"] = json!(c.tier.as_str());
+    }
+    if let Some(cap) = c.capability {
+        op["x-kit-capability"] = json!(cap);
+    }
+    if c.server_only {
+        op["x-kit-server-only"] = json!(true);
+    }
+    if let Some(commit) = c.prepares {
+        op["x-kit-prepares"] = json!(commit);
+    }
+    if c.consumes_confirmation {
+        op["x-kit-consumes-confirmation"] = json!(true);
+    }
+    if !c.errors.is_empty() {
+        op["x-kit-errors"] = json!(c.errors);
+    }
     if !matches!(verb, Verb::Get | Verb::Delete) {
         op["requestBody"] = json!({
             "required": false,

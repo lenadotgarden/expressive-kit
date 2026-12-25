@@ -1290,6 +1290,7 @@ dependencies = [
  "kit-store",
  "p256",
  "rmcp",
+ "rusqlite",
  "rust-embed",
  "rustls",
  "schemars",

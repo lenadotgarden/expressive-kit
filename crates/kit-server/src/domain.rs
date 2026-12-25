@@ -5,7 +5,9 @@
 //! the domain crate free of server dependencies (it must build for wasm32).
 
 use kit_oplog::{CoreError, Domain, Op, OpLog};
-use kit_registry::{CommandSet, CtxEnv};
+use kit_registry::{CommandSet, CtxEnv, SideEffect};
+use std::future::Future;
+use std::pin::Pin;
 
 /// The op payload type of the domain behind a [`ServerApp`].
 pub type Payload<D> = <<D as ServerApp>::Domain as Domain>::Payload;
@@ -105,6 +107,20 @@ pub struct LocalNow {
     pub minutes: i32,
 }
 
+/// Why a side effect did not succeed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EffectError {
+    /// Worth retrying later (network, 5xx, rate limit): the outbox backs off and tries again.
+    #[error("transient: {0}")]
+    Transient(String),
+    /// Retrying cannot help (bad request, unknown kind): the effect is parked as `dead` for a person to look at.
+    #[error("permanent: {0}")]
+    Permanent(String),
+}
+
+/// The future an app returns from [`ServerApp::run_effect`].
+pub type EffectFuture = Pin<Box<dyn Future<Output = Result<(), EffectError>> + Send + 'static>>;
+
 /// An app that runs behind the generic server: its domain plus naming and hooks.
 ///
 /// Every item with a default can be left out; the minimum is `Domain` and the three consts.
@@ -123,11 +139,43 @@ pub trait ServerApp: Send + Sync + 'static {
     const TITLE: &'static str = "kit app";
     /// Description of the OpenAPI document and `instructions` of the MCP server.
     const DESCRIPTION: &'static str = "Local-first app built on expressive-kit.";
+    /// Prefix of problem document types (`type` of an RFC 9457 body). Empty: `urn:<NAME>:problem:`.
+    const PROBLEM_URN_PREFIX: &'static str = "";
+    /// Code reported for a sealed kind pushed by a device (`sync/push`, import). Lilac keeps `sealed_forbidden`;
+    /// an app can name it after its own vocabulary (`forbidden_class`).
+    const SEALED_REJECT_CODE: &'static str = "sealed_forbidden";
     /// Default `PORT` of the listen address.
     const DEFAULT_PORT: u16 = 3160;
     /// Default `Content-Security-Policy` connect/script policy additions are not configurable; the strict CSP
     /// of Lilac applies. Set to `true` to allow `'wasm-unsafe-eval'` (the engine is WASM).
     const WASM_CSP: bool = true;
+
+    /// The app's own SQL migrations (`kit_store::StoreExt`): tables for series, projections, blobs. They run after
+    /// the kit's, once each, and a shipped one must never change.
+    fn store_migrations() -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Execute a side effect a command queued (`CommandOutcome::effects`), after its transaction committed. Called
+    /// from the outbox runner with retry and backoff; `effect.key` is stable across retries, pass it to the remote
+    /// side as its idempotency key. Default: every effect fails permanently ("no executor").
+    fn run_effect(effect: SideEffect) -> EffectFuture {
+        Box::pin(async move {
+            Err(EffectError::Permanent(format!(
+                "no executor for effect kind `{}`",
+                effect.kind
+            )))
+        })
+    }
+
+    /// Where a person approves a prepared action (shown to agents that cannot commit). Default:
+    /// `<public https url>/approve/<id>` or `/approve/<id>`.
+    fn approval_url(confirmation_id: &str, public_url: Option<&str>) -> String {
+        format!(
+            "{}/approve/{confirmation_id}",
+            public_url.unwrap_or_default().trim_end_matches('/')
+        )
+    }
 
     /// Resource-style REST aliases.
     fn aliases() -> &'static [Alias] {

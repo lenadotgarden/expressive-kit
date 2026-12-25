@@ -10,7 +10,12 @@ static NAMESPACE: OnceLock<String> = OnceLock::new();
 
 /// Set the app name used in problem types (`urn:<name>:problem:<code>`). Called once by the server at startup.
 pub fn set_problem_namespace(name: &str) {
-    let _ = NAMESPACE.set(name.to_owned());
+    set_problem_prefix(&format!("urn:{name}:problem:"));
+}
+
+/// Set the full prefix of problem types (`urn:tulip:problem:`). The first call wins for the process.
+pub fn set_problem_prefix(prefix: &str) {
+    let _ = NAMESPACE.set(prefix.to_owned());
 }
 
 /// An HTTP error rendered as `application/problem+json`.
@@ -76,7 +81,7 @@ impl ApiError {
     /// The problem document.
     pub fn body(&self) -> serde_json::Value {
         json!({
-            "type": format!("urn:{}:problem:{}", NAMESPACE.get().map_or("kit", String::as_str), self.code),
+            "type": format!("{}{}", NAMESPACE.get().map_or("urn:kit:problem:", String::as_str), self.code),
             "title": self.status.canonical_reason().unwrap_or("Error"),
             "status": self.status.as_u16(),
             "detail": self.detail,
@@ -106,7 +111,16 @@ impl From<CoreError> for ApiError {
 
 impl From<kit_store::Error> for ApiError {
     fn from(e: kit_store::Error) -> Self {
-        Self::internal(&e)
+        match e {
+            kit_store::Error::Confirmation(c) => {
+                let status = StatusCode::from_u16(
+                    kit_oplog::error::builtin_status(c.code()).unwrap_or(409),
+                )
+                .unwrap_or(StatusCode::CONFLICT);
+                Self::new(status, c.code(), c.to_string())
+            }
+            other => Self::internal(&other),
+        }
     }
 }
 

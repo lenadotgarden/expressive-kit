@@ -24,6 +24,7 @@ kit-hlc = { workspace = true, features = ["schemars", "openapi"] }
 kit-oplog = { workspace = true, features = ["schemars", "openapi"] }
 kit-registry = { workspace = true, features = ["schemars", "openapi"] }
 kit-store = { workspace = true, default-features = false }
+rusqlite = { workspace = true }
 axum = { workspace = true }
 tokio = { workspace = true }
 tower = { workspace = true, features = ["util"] }

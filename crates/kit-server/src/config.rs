@@ -54,6 +54,12 @@ pub struct Config {
     pub allowed_hosts: Vec<String>,
     /// The https address of this same server, advertised in `GET /api/v1/meta`.
     pub public_https_url: Option<String>,
+    /// File holding the SQLCipher key (64 hex characters). Needs a build with the `sqlcipher` feature.
+    pub key_file: Option<PathBuf>,
+    /// Name of a systemd credential holding the SQLCipher key (`$CREDENTIALS_DIRECTORY/<name>`).
+    pub key_credential: Option<String>,
+    /// Months of backups to keep one of (0 = only the newest `backup-keep`).
+    pub backup_monthly: usize,
 }
 
 impl Default for Config {
@@ -77,6 +83,9 @@ impl Default for Config {
             auth_fails_per_minute: 30,
             allowed_hosts: Vec::new(),
             public_https_url: None,
+            key_file: None,
+            key_credential: None,
+            backup_monthly: 0,
             no_push: false,
             push_contact: "mailto:admin@example.invalid".into(),
             push_tick_seconds: 60,
@@ -245,6 +254,24 @@ pub const OPTIONS: &[Opt] = &[
         kind: Kind::Value,
         help: "The https address of this same server, advertised in /api/v1/meta",
     },
+    Opt {
+        name: "key-file",
+        env: "KEY_FILE",
+        kind: Kind::Value,
+        help: "File holding the SQLCipher key, 64 hex characters (sqlcipher builds)",
+    },
+    Opt {
+        name: "key-credential",
+        env: "KEY_CREDENTIAL",
+        kind: Kind::Value,
+        help: "Name of the systemd credential holding the SQLCipher key (sqlcipher builds)",
+    },
+    Opt {
+        name: "backup-monthly",
+        env: "BACKUP_MONTHLY",
+        kind: Kind::Value,
+        help: "Months of backups to keep one of, besides the newest --backup-keep [default: 0]",
+    },
 ];
 
 fn truthy(v: &str) -> bool {
@@ -315,6 +342,15 @@ impl Config {
                 "allowed-hosts" => c.allowed_hosts = list(&raw),
                 "public-https-url" => {
                     c.public_https_url = Some(raw.clone()).filter(|s| !s.is_empty());
+                }
+                "key-file" => {
+                    c.key_file = Some(PathBuf::from(&raw)).filter(|p| !p.as_os_str().is_empty());
+                }
+                "key-credential" => {
+                    c.key_credential = Some(raw.clone()).filter(|s| !s.is_empty());
+                }
+                "backup-monthly" => {
+                    c.backup_monthly = raw.parse().map_err(|_| bad("expected a number"))?;
                 }
                 _ => {}
             }
@@ -426,6 +462,7 @@ mod tests {
                 _ if o.name.contains("rate")
                     || o.name.contains("max")
                     || o.name.contains("keep")
+                    || o.name.contains("monthly")
                     || o.name.contains("hour")
                     || o.name.contains("seconds")
                     || o.name.contains("fails") =>

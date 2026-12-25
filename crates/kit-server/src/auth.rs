@@ -8,7 +8,8 @@ use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
-use kit_registry::Scope;
+use kit_hlc::Id;
+use kit_registry::{Caller, CallerKind, ExecOpts, Scope};
 use kit_store::tokens::hash_token;
 use std::net::SocketAddr;
 
@@ -24,9 +25,43 @@ pub struct AuthInfo {
     pub name: String,
     /// Granted scope.
     pub scope: Scope,
+    /// Human, agent or integration.
+    pub kind: CallerKind,
+    /// May run commit tier commands.
+    pub can_commit: bool,
+    /// Entities the token is limited to (empty = all).
+    pub entities: Vec<Id>,
+    /// Integration capabilities.
+    pub capabilities: Vec<String>,
 }
 
 impl AuthInfo {
+    /// A human who may commit, no restrictions (what every token was before the token model grew, and what
+    /// tests and the CLI use).
+    pub fn new(token_id: i64, name: &str, scope: Scope) -> Self {
+        AuthInfo {
+            token_id,
+            name: name.to_owned(),
+            scope,
+            kind: CallerKind::Human,
+            can_commit: true,
+            entities: Vec::new(),
+            capabilities: Vec::new(),
+        }
+    }
+
+    /// The registry's view of this caller for one call.
+    pub fn caller(&self, opts: ExecOpts) -> Caller {
+        Caller {
+            kind: self.kind,
+            scope: self.scope,
+            can_commit: self.can_commit,
+            entities: self.entities.clone(),
+            capabilities: self.capabilities.clone(),
+            opts,
+        }
+    }
+
     /// Fail with 403 unless the token has at least `needed`.
     pub fn require(&self, needed: Scope) -> ApiResult<()> {
         if self.scope >= needed {
@@ -53,6 +88,14 @@ pub fn bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
 
 /// Resolve a presented secret to a live token.
 pub async fn authenticate<D: ServerApp>(app: &AppState<D>, secret: &str) -> ApiResult<AuthInfo> {
+    authenticate_with_allowlist(app, secret).await.map(|(a, _)| a)
+}
+
+/// [`authenticate`] that also returns the token's address allow-list (for the middleware).
+pub async fn authenticate_with_allowlist<D: ServerApp>(
+    app: &AppState<D>,
+    secret: &str,
+) -> ApiResult<(AuthInfo, Vec<String>)> {
     if !secret.starts_with(D::TOKEN_PREFIX) && secret.len() < 32 {
         // cheap rejection of obvious garbage; real tokens are 56 chars
         return Err(ApiError::unauthorized(
@@ -75,11 +118,18 @@ pub async fn authenticate<D: ServerApp>(app: &AppState<D>, secret: &str) -> ApiR
     .await
     .map_err(|e| ApiError::internal(&e))??;
     match found {
-        Some(t) if t.revoked_at.is_none() => Ok(AuthInfo {
-            token_id: t.id,
-            name: t.name,
-            scope: t.scope,
-        }),
+        Some(t) if t.revoked_at.is_none() && t.expires_at.is_none_or(|e| e > now) => Ok((
+            AuthInfo {
+                token_id: t.id,
+                name: t.name,
+                scope: t.scope,
+                kind: t.kind,
+                can_commit: t.can_commit,
+                entities: t.entities.iter().filter_map(|e| e.parse().ok()).collect(),
+                capabilities: t.capabilities,
+            },
+            t.ip_allowlist,
+        )),
         _ => Err(ApiError::unauthorized(
             "invalid_token",
             "invalid or revoked token",
@@ -117,8 +167,16 @@ pub async fn require_auth<D: ServerApp>(
         app.0.auth_guard.record_failure(ip, now);
         return ApiError::unauthorized("unauthorized", "missing bearer token").into_response_();
     };
-    match authenticate(&app, &secret).await {
-        Ok(info) => {
+    match authenticate_with_allowlist(&app, &secret).await {
+        Ok((info, allow)) => {
+            if !allow.is_empty() && !ip_allowed(ip, &allow) {
+                return ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "ip_not_allowed",
+                    "this token may not be used from this address",
+                )
+                .into_response_();
+            }
             req.extensions_mut().insert(info);
             next.run(req).await
         }
@@ -129,6 +187,32 @@ pub async fn require_auth<D: ServerApp>(
             e.into_response_()
         }
     }
+}
+
+/// Whether `ip` matches one of the allow-list entries (exact addresses or CIDR blocks, v4 and v6).
+pub fn ip_allowed(ip: std::net::IpAddr, allow: &[String]) -> bool {
+    allow.iter().any(|entry| {
+        let (net, bits) = match entry.split_once('/') {
+            Some((n, b)) => (n, b.parse::<u32>().ok()),
+            None => (entry.as_str(), None),
+        };
+        let Ok(net) = net.parse::<std::net::IpAddr>() else {
+            return false;
+        };
+        match (ip, net) {
+            (std::net::IpAddr::V4(a), std::net::IpAddr::V4(n)) => {
+                let bits = bits.unwrap_or(32).min(32);
+                let mask = if bits == 0 { 0 } else { u32::MAX << (32 - bits) };
+                u32::from(a) & mask == u32::from(n) & mask
+            }
+            (std::net::IpAddr::V6(a), std::net::IpAddr::V6(n)) => {
+                let bits = bits.unwrap_or(128).min(128);
+                let mask = if bits == 0 { 0 } else { u128::MAX << (128 - bits) };
+                u128::from(a) & mask == u128::from(n) & mask
+            }
+            _ => false,
+        }
+    })
 }
 
 trait IntoResponseExt {
@@ -166,12 +250,23 @@ mod tests {
     }
 
     #[test]
+    fn ip_allow_list_matches_addresses_and_blocks() {
+        let l = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        assert!(ip_allowed(ip("10.1.2.3"), &l(&["10.0.0.0/8"])));
+        assert!(!ip_allowed(ip("11.1.2.3"), &l(&["10.0.0.0/8"])));
+        assert!(ip_allowed(ip("127.0.0.1"), &l(&["127.0.0.1"])));
+        assert!(!ip_allowed(ip("127.0.0.2"), &l(&["127.0.0.1"])));
+        assert!(ip_allowed(ip("::1"), &l(&["::1"])));
+        assert!(ip_allowed(ip("fd7a:115c::5"), &l(&["fd7a:115c::/32"])));
+        assert!(!ip_allowed(ip("fd00::5"), &l(&["fd7a:115c::/32"])));
+        assert!(!ip_allowed(ip("10.0.0.1"), &l(&["::1", "garbage", "10.0.0.0/x"])), "family mismatch and junk never match");
+        assert!(ip_allowed(ip("8.8.8.8"), &l(&["0.0.0.0/0"])));
+    }
+
+    #[test]
     fn scope_order() {
-        let a = AuthInfo {
-            token_id: 1,
-            name: "t".into(),
-            scope: Scope::Write,
-        };
+        let a = AuthInfo::new(1, "t", Scope::Write);
         assert!(a.require(Scope::Read).is_ok());
         assert!(a.require(Scope::Write).is_ok());
         assert_eq!(a.require(Scope::Admin).unwrap_err().status, 403);
