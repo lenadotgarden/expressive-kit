@@ -1,0 +1,107 @@
+name: Server (static musl)
+
+# Reusable: builds an app server as a fully static musl binary for arm64 and amd64, proves it is static and runs
+# scripts/smoke-server.sh (the kit's, generic) against it. Used by the kit CI and by apps (path of the script is
+# `script`, default `scripts/smoke-server.sh` for the kit itself; apps pass `vendor/kit/scripts/smoke-server.sh`).
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: "App name: the binary is <app>-server, KIT_APP for the smoke script"
+        type: string
+        required: true
+      package:
+        description: "Cargo package of the server (default <app>-server)"
+        type: string
+        default: ""
+      token-prefix:
+        description: Token prefix of the app (ServerApp::TOKEN_PREFIX)
+        type: string
+        default: cnt_
+      script:
+        description: Path of the smoke script
+        type: string
+        default: scripts/smoke-server.sh
+      ref:
+        description: "Git ref to build (default: the caller's ref)"
+        type: string
+        default: ""
+      smoke:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  musl:
+    name: musl ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            cc_var: CC_aarch64_unknown_linux_musl
+          - arch: amd64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            cc_var: CC_x86_64_unknown_linux_musl
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      # musl-gcc compiles the bundled SQLite; the repo's .cargo/config.toml values (cc + -DSQLITE_DISABLE_LFS) are
+      # for the glibc dev host only, so override them here.
+      LIBSQLITE3_FLAGS: ""
+      PKG: ${{ inputs.package != '' && inputs.package || format('{0}-server', inputs.app) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          submodules: recursive
+          persist-credentials: false
+      - name: musl-tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Rust toolchain + musl target
+        run: |
+          rustup toolchain install --profile minimal
+          rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: musl-${{ matrix.arch }}
+      - name: Build
+        run: |
+          export ${{ matrix.cc_var }}=musl-gcc
+          cargo build --release --locked -p "$PKG" --target ${{ matrix.target }}
+      - name: Binary is fully static
+        run: |
+          bin=.target/${{ matrix.target }}/release/${{ inputs.app }}-server
+          ls -l "$bin"
+          file "$bin"
+          prog=$(readelf -l "$bin")
+          dyn=$(readelf -d "$bin" 2>&1 || true)
+          if [[ "$prog" == *INTERP* ]]; then echo "dynamic loader found: not static" >&2; exit 1; fi
+          if [[ "$dyn" == *NEEDED* ]]; then echo "NEEDED entries: not static" >&2; exit 1; fi
+          "$bin" --version
+      - name: "Smoke test (real process: REST, sync, SSE, MCP, backup/restore)"
+        if: inputs.smoke
+        env:
+          KIT_APP: ${{ inputs.app }}
+          KIT_TOKEN_PREFIX: ${{ inputs.token-prefix }}
+        run: ${{ inputs.script }} .target/${{ matrix.target }}/release/${{ inputs.app }}-server
+      - name: Stage binary
+        run: |
+          mkdir -p out/${{ matrix.arch }}
+          cp .target/${{ matrix.target }}/release/${{ inputs.app }}-server out/${{ matrix.arch }}/${{ inputs.app }}-server
+          (cd out/${{ matrix.arch }} && sha256sum ${{ inputs.app }}-server > ${{ inputs.app }}-server.sha256)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.app }}-server-${{ matrix.arch }}
+          path: out/${{ matrix.arch }}
+          retention-days: 7
+          if-no-files-found: error

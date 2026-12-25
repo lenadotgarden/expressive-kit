@@ -1,0 +1,194 @@
+name: Tauri (reusable)
+
+# Native shell of an app (apps/tauri): Linux check, then desktop bundles (macOS universal, Linux x64/arm64).
+# Copied from the proven Lilac workflow and parametrised; NOT exercised in the kit CI (the example has no native shell).
+# Call with: uses: lenadotgarden/expressive-kit/.github/workflows/reusable-tauri.yml@v0.1.0
+on:
+  workflow_call:
+    inputs:
+      app-title:
+        description: "Display name of the app (bundle names)"
+        type: string
+        required: true
+      tauri-dir:
+        type: string
+        default: apps/tauri
+      web-workspace:
+        description: "npm workspace of the web app (scripts: wasm, build)"
+        type: string
+        required: true
+      web-dist:
+        type: string
+        default: web/dist
+      tag:
+        description: Release tag to attach the bundles to (empty = workflow artifacts only)
+        type: string
+        default: ""
+      desktop:
+        description: Build the desktop bundles (otherwise only the Linux check runs)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  TAURI_CLI: "@tauri-apps/cli@2.13.1"
+
+jobs:
+  check:
+    name: Linux check (clippy -D warnings, tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: System libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
+      - run: rustup toolchain install --profile minimal --component clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ inputs.tauri-dir }}/src-tauri
+      - name: Placeholder frontendDist (tauri::generate_context! needs the folder to exist)
+        run: |
+          mkdir -p "${{ inputs.web-dist }}"
+          echo '<!doctype html><title>app</title>' > "${{ inputs.web-dist }}/index.html"
+      - name: cargo clippy
+        working-directory: ${{ inputs.tauri-dir }}/src-tauri
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: cargo test
+        working-directory: ${{ inputs.tauri-dir }}/src-tauri
+        run: cargo test --locked
+
+  web:
+    name: Web dist (built once, shared by every native job)
+    if: inputs.desktop
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./vendor/kit/.github/actions/setup-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: web-arm64
+      - run: npm run wasm -w ${{ inputs.web-workspace }}
+      - run: npm run build -w ${{ inputs.web-workspace }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-dist
+          path: ${{ inputs.web-dist }}
+          retention-days: 3
+          if-no-files-found: error
+
+  desktop:
+    name: ${{ matrix.name }}
+    if: inputs.desktop
+    needs: [web, check]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS universal (app + dmg)
+            runner: macos-latest
+            args: --target universal-apple-darwin --bundles app,dmg
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+          - name: Linux x64 (deb + AppImage)
+            runner: ubuntu-24.04
+            args: --bundles deb,appimage
+            targets: ""
+          - name: Linux arm64 (deb + AppImage)
+            runner: ubuntu-24.04-arm
+            args: --bundles deb,appimage
+            targets: ""
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+      NO_STRIP: "true"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-dist
+          path: ${{ inputs.web-dist }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: System libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install --profile minimal
+          [[ -z "${{ matrix.targets }}" ]] || rustup target add ${{ matrix.targets }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ inputs.tauri-dir }}/src-tauri
+          shared-key: tauri-${{ matrix.runner }}
+      - name: tauri build (unsigned unless the APPLE_* secrets exist)
+        working-directory: ${{ inputs.tauri-dir }}
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$APPLE_CERTIFICATE" && -n "$APPLE_SIGNING_IDENTITY" && "$RUNNER_OS" == macOS ]]; then
+            echo "macOS: signing with $APPLE_SIGNING_IDENTITY"
+            if [[ -n "$APPLE_API_KEY_P8" && -n "$APPLE_API_KEY" && -n "$APPLE_API_ISSUER" ]]; then
+              printf '%s' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+              export APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"   # enables notarization
+            else
+              unset APPLE_API_ISSUER APPLE_API_KEY
+            fi
+          else
+            echo "unsigned build (no certificate secrets)"
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_ISSUER APPLE_API_KEY
+          fi
+          unset APPLE_API_KEY_P8
+          # the web dist comes from the web job: skip beforeBuildCommand
+          npx --yes "$TAURI_CLI" build ${{ matrix.args }} --config '{"build":{"beforeBuildCommand":""}}'
+      - name: Collect bundles
+        run: |
+          set -euo pipefail
+          mkdir -p dist-native
+          b=${{ inputs.tauri-dir }}/src-tauri/target
+          find "$b" -path '*/release/bundle/*' -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' \) -exec cp -v {} dist-native/ \;
+          app=$(find "$b" -path '*/release/bundle/macos/*.app' -maxdepth 8 -type d | head -1 || true)
+          if [[ -n "$app" ]]; then tar -czf "dist-native/${{ inputs.app-title }}_universal.app.tar.gz" -C "$(dirname "$app")" "$(basename "$app")"; fi
+          ls -l dist-native
+          test -n "$(ls -A dist-native)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-${{ matrix.runner }}
+          path: dist-native
+          retention-days: 14
+          if-no-files-found: error
+      - name: Attach to the release
+        if: inputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes "" --draft
+          gh release upload "$TAG" dist-native/* --repo "$GITHUB_REPOSITORY" --clobber

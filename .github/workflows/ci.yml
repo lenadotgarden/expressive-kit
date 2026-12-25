@@ -1,0 +1,151 @@
+name: CI
+
+# The kit's own CI: every crate and package is tested standalone through the counter example.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, tests, wasm32)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup toolchain install --profile minimal
+          rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: kit-rust-arm64
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        with:
+          tool: cargo-nextest
+      - name: cargo fmt --check
+        run: cargo fmt --all --check
+      - name: cargo clippy -D warnings
+        if: ${{ !cancelled() }}
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: cargo nextest
+        if: ${{ !cancelled() }}
+        run: cargo nextest run --workspace --all-features --locked --no-fail-fast
+      - name: doctests (nextest skips them)
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --all-features --locked --doc
+      - name: OpenAPI snapshot of the example is current
+        if: ${{ !cancelled() }}
+        run: cargo nextest run -p counter-server --locked -E 'test(openapi_is_generated_from_the_table_and_matches_the_snapshot)'
+      - name: wasm32 build of the wasm-compatible crates
+        if: ${{ !cancelled() }}
+        run: cargo build --locked --target wasm32-unknown-unknown -p kit-hlc -p kit-oplog -p kit-registry -p kit-wasm-bindings -p counter-domain -p counter-wasm
+
+  sqlcipher:
+    name: kit-store with SQLCipher (vendored OpenSSL)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: kit-sqlcipher
+      - name: "Tests with the encrypted build (not built on the dev host, needs make and perl)"
+        run: cargo test -p kit-store --no-default-features --features sqlcipher --locked
+
+  deny:
+    name: cargo-deny (licenses, advisories, bans, sources)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+          arguments: --all-features
+
+  web:
+    name: Web (types, check, biome, vitest, build, budgets, e2e)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: kit-web-arm64
+      - name: Build the WASM core of the example (pinned wasm-bindgen CLI)
+        run: npm run wasm -w @kit/example-counter-web
+      - name: Generated TypeScript types are current
+        if: ${{ !cancelled() }}
+        run: npm run gen:types:check -w @kit/example-counter-web
+      - name: svelte-check / tsc
+        if: ${{ !cancelled() }}
+        run: npm run check
+      - name: Biome
+        if: ${{ !cancelled() }}
+        run: npx biome ci .
+      - name: Unit tests (vitest, real WASM core)
+        if: ${{ !cancelled() }}
+        run: npm test
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: npm run build
+      - name: Size budgets (ui core, wasm gzip)
+        if: ${{ !cancelled() }}
+        run: |
+          npm run budget -w @kit/ui
+          node -e "const s=require('./examples/counter/web/wasm/size.json');console.log('wasm gzip',s.gzip,'budget',s.budget_gzip);if(s.gzip>s.budget_gzip)process.exit(1)"
+      - name: Playwright browsers (chromium + system deps)
+        if: ${{ !cancelled() }}
+        run: |
+          npx playwright install --with-deps chromium
+          echo "CHROMIUM_PATH=$(cd examples/counter/web && node -e "import('@playwright/test').then(m=>console.log(m.chromium.executablePath()))")" >> "$GITHUB_ENV"
+      - name: e2e (counter example)
+        if: ${{ !cancelled() }}
+        run: npm run e2e -w @kit/example-counter-web -- --trace retain-on-failure
+      - name: e2e (ui gallery)
+        if: ${{ !cancelled() }}
+        run: npm run e2e -w @kit/ui -- --trace retain-on-failure
+      - name: Upload traces on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-traces
+          path: |
+            examples/counter/web/test-results
+            packages/ui/test-results
+          retention-days: 7
+          if-no-files-found: ignore
+
+  server:
+    name: Static musl server of the example (build + smoke)
+    uses: ./.github/workflows/reusable-server.yml
+    with:
+      app: counter
+      package: counter-server
+    permissions:
+      contents: read

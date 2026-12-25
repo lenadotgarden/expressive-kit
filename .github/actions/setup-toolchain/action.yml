@@ -1,0 +1,55 @@
+name: Setup toolchain
+description: Node, the Rust toolchain pinned by rust-toolchain.toml, the wasm-bindgen CLI matching Cargo.toml, then npm ci. Works in the kit and in an app that vendors the kit (submodule checked out).
+inputs:
+  node-version:
+    description: "Node.js major (package.json engines: >=22.18)"
+    default: "22"
+  npm-ci:
+    description: Run npm ci
+    default: "true"
+  wasm-bindgen:
+    description: "Install the wasm-bindgen CLI (needed by the `wasm` npm script)"
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: npm
+    - name: Rust toolchain (rust-toolchain.toml)
+      shell: bash
+      run: |
+        rustup toolchain install --profile minimal
+        rustup show active-toolchain
+    - name: wasm-bindgen CLI (prebuilt release, version from Cargo.toml, sha256 verified)
+      if: inputs.wasm-bindgen == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        ver=$(sed -n 's/^wasm-bindgen = "=\([0-9.]*\)".*/\1/p' Cargo.toml)
+        [[ -n "$ver" ]] || { echo "wasm-bindgen version not found in Cargo.toml" >&2; exit 1; }
+        case "$(uname -s)-$(uname -m)" in
+          Linux-x86_64)  triple=x86_64-unknown-linux-musl ;;
+          Linux-aarch64) triple=aarch64-unknown-linux-musl ;;
+          Darwin-arm64)  triple=aarch64-apple-darwin ;;
+          Darwin-x86_64) triple=x86_64-apple-darwin ;;
+          *) echo "unsupported platform $(uname -sm)" >&2; exit 1 ;;
+        esac
+        name="wasm-bindgen-$ver-$triple"
+        base="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$ver"
+        tmp=$(mktemp -d)
+        curl -fsSL --retry 3 -o "$tmp/$name.tar.gz" "$base/$name.tar.gz"
+        curl -fsSL --retry 3 -o "$tmp/$name.sha256" "$base/$name.tar.gz.sha256sum"
+        want=$(awk '{print $1; exit}' "$tmp/$name.sha256")
+        if command -v sha256sum >/dev/null; then got=$(sha256sum "$tmp/$name.tar.gz" | awk '{print $1}'); else got=$(shasum -a 256 "$tmp/$name.tar.gz" | awk '{print $1}'); fi
+        [[ "$want" == "$got" ]] || { echo "sha256 mismatch: want $want got $got" >&2; exit 1; }
+        tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
+        mkdir -p "$HOME/.local/bin"
+        install -m 0755 "$tmp/$name/wasm-bindgen" "$HOME/.local/bin/wasm-bindgen"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        "$HOME/.local/bin/wasm-bindgen" --version
+    - name: npm ci
+      if: inputs.npm-ci == 'true'
+      shell: bash
+      run: npm ci --prefer-offline
