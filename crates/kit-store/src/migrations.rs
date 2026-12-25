@@ -108,6 +108,75 @@ pub fn migrations() -> Migrations<'static> {
         CREATE INDEX snapshots_seq ON snapshots(up_to_seq);
         ",
         ),
+        // 6: token model. Existing tokens keep working exactly as before: human, may commit, all entities.
+        M::up(
+            "
+        ALTER TABLE tokens ADD COLUMN kind         TEXT    NOT NULL DEFAULT 'human';
+        ALTER TABLE tokens ADD COLUMN can_commit   INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE tokens ADD COLUMN entities     TEXT    NOT NULL DEFAULT '[]';
+        ALTER TABLE tokens ADD COLUMN capabilities TEXT    NOT NULL DEFAULT '[]';
+        ALTER TABLE tokens ADD COLUMN expires_at   INTEGER;
+        ALTER TABLE tokens ADD COLUMN ip_allowlist TEXT    NOT NULL DEFAULT '[]';
+        ",
+        ),
+        // 7: envelope: class, explicit entity, sealed number. `entity_id` stays the best effort index column;
+        // `env_entity` is the entity the op itself declares (what decoding returns).
+        M::up(
+            "
+        ALTER TABLE ops ADD COLUMN class       TEXT NOT NULL DEFAULT 'draft';
+        ALTER TABLE ops ADD COLUMN seal_number TEXT;
+        ALTER TABLE ops ADD COLUMN env_entity  TEXT;
+        UPDATE ops SET class = 'sealed' WHERE seal_seq IS NOT NULL;
+        CREATE INDEX ops_entity_kind ON ops(entity_id, kind) WHERE entity_id IS NOT NULL;
+        CREATE INDEX ops_class ON ops(class) WHERE class <> 'draft';
+        ",
+        ),
+        // 8: two phase actions, the outbox, the append only access log, snapshot metadata.
+        M::up(
+            "
+        CREATE TABLE confirmations (
+            id          TEXT PRIMARY KEY,
+            command     TEXT NOT NULL,
+            input_hash  TEXT NOT NULL,
+            input       TEXT NOT NULL,
+            preview     TEXT NOT NULL,
+            token_id    INTEGER NOT NULL,
+            created_at  INTEGER NOT NULL,
+            expires_at  INTEGER NOT NULL,
+            consumed_at INTEGER
+        ) STRICT;
+        CREATE INDEX confirmations_expires ON confirmations(expires_at);
+
+        CREATE TABLE outbox (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind       TEXT NOT NULL,
+            key        TEXT NOT NULL UNIQUE,
+            payload    TEXT NOT NULL,
+            state      TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'done', 'dead')),
+            attempts   INTEGER NOT NULL DEFAULT 0,
+            next_at    INTEGER NOT NULL,
+            last_error TEXT,
+            created_at INTEGER NOT NULL,
+            done_at    INTEGER
+        ) STRICT;
+        CREATE INDEX outbox_due ON outbox(state, next_at);
+
+        CREATE TABLE access_log (
+            id       INTEGER PRIMARY KEY AUTOINCREMENT,
+            at       INTEGER NOT NULL,
+            token_id INTEGER,
+            command  TEXT NOT NULL,
+            entity   TEXT,
+            outcome  TEXT NOT NULL
+        ) STRICT;
+        CREATE TRIGGER access_log_no_update BEFORE UPDATE ON access_log
+            BEGIN SELECT RAISE(ABORT, 'access_log is append only'); END;
+        CREATE TRIGGER access_log_no_delete BEFORE DELETE ON access_log
+            BEGIN SELECT RAISE(ABORT, 'access_log is append only'); END;
+
+        ALTER TABLE snapshots ADD COLUMN meta TEXT NOT NULL DEFAULT '{}';
+        ",
+        ),
     ])
 }
 

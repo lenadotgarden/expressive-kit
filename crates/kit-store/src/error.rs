@@ -32,6 +32,9 @@ pub enum Error {
     /// Invalid argument (for example an unknown scope string).
     #[error("invalid argument: {0}")]
     Invalid(String),
+    /// A confirmation could not be consumed (see [`crate::ConfirmError`]).
+    #[error("{0}")]
+    Confirmation(#[from] crate::confirm::ConfirmError),
 }
 
 /// Result alias.

@@ -1,11 +1,15 @@
 //! The [`Store`]: one writer connection, a few readers.
 
+use crate::confirm::{self, Confirmation, ConfirmationStore, NewConfirmation};
 use crate::error::{Error, Result};
+use crate::ext::{self, StoreExt, StoreOptions};
 use crate::migrations::migrations;
+use crate::outbox::{self, OutboxItem, OutboxStats};
+use crate::tx::Tx;
 use kit_hlc::Id;
 use kit_oplog::OpWire;
 use kit_oplog::{Op, OpPayload};
-use kit_registry::Scope;
+use kit_registry::{CallerKind, Scope, SideEffect};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -50,6 +54,61 @@ pub struct TokenRecord {
     pub last_used_at: Option<i64>,
     /// Revocation time (ms), if revoked.
     pub revoked_at: Option<i64>,
+    /// Human, agent or integration.
+    pub kind: CallerKind,
+    /// May run commit tier commands.
+    pub can_commit: bool,
+    /// Entities the token is limited to (empty = all).
+    pub entities: Vec<String>,
+    /// Integration capabilities.
+    pub capabilities: Vec<String>,
+    /// Expiry (ms); the token stops working at this instant.
+    pub expires_at: Option<i64>,
+    /// Client addresses allowed (exact IPs or CIDR blocks); empty = any.
+    pub ip_allowlist: Vec<String>,
+}
+
+/// What to store for a new token (`Store::create_token_with`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewToken {
+    /// Human label.
+    pub name: String,
+    /// Scope.
+    pub scope: Scope,
+    /// SHA-256 of the secret (hex).
+    pub sha256: String,
+    /// Creation time (ms).
+    pub now: i64,
+    /// Principal kind.
+    pub kind: CallerKind,
+    /// May commit.
+    pub can_commit: bool,
+    /// Entity limit.
+    pub entities: Vec<String>,
+    /// Capabilities.
+    pub capabilities: Vec<String>,
+    /// Expiry (ms).
+    pub expires_at: Option<i64>,
+    /// Address allow-list.
+    pub ip_allowlist: Vec<String>,
+}
+
+impl NewToken {
+    /// A human token that may commit, unrestricted: what `create_token` always made.
+    pub fn human(name: &str, scope: Scope, sha256: &str, now: i64) -> Self {
+        NewToken {
+            name: name.to_owned(),
+            scope,
+            sha256: sha256.to_owned(),
+            now,
+            kind: CallerKind::Human,
+            can_commit: true,
+            entities: Vec::new(),
+            capabilities: Vec::new(),
+            expires_at: None,
+            ip_allowlist: Vec::new(),
+        }
+    }
 }
 
 /// A Web Push subscription of one device (the secrets are the `p256dh` key and the `auth` secret).
@@ -114,6 +173,28 @@ pub struct BackupReport {
     pub ops: i64,
     /// Sealed ops in the copy.
     pub sealed: i64,
+}
+
+/// Metadata stored with a snapshot.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SnapshotMeta {
+    /// App format number (a snapshot of another format is ignored by the app).
+    pub format: u32,
+    /// Creation time (ms).
+    pub created_at: i64,
+    /// Free form app data (for example the chain head the snapshot was taken at).
+    pub extra: serde_json::Value,
+}
+
+/// A stored snapshot.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Snapshot {
+    /// The last op `seq` folded into it.
+    pub seq: i64,
+    /// Opaque bytes.
+    pub bytes: Vec<u8>,
+    /// Its metadata.
+    pub meta: SnapshotMeta,
 }
 
 /// Open `path` read-only and run `PRAGMA integrity_check`; returns `(ops, sealed ops)`.
@@ -182,7 +263,7 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 #[cfg(feature = "sqlcipher")]
 fn apply_key(c: &Connection, key: Option<&str>) -> rusqlite::Result<()> {
     if let Some(k) = key {
-        c.pragma_update(None, "key", k)?;
+        c.pragma_update(None, "key", crate::key::pragma_value(k))?;
     }
     Ok(())
 }
@@ -257,6 +338,8 @@ fn row_to_stored(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, String, RawOp)
             seal_seq: r.get(11)?,
             seal_prev: r.get(12)?,
             seal_hash: r.get(13)?,
+            seal_number: r.get(14)?,
+            env_entity: r.get(15)?,
         },
     ))
 }
@@ -274,10 +357,12 @@ struct RawOp {
     seal_seq: Option<i64>,
     seal_prev: Option<String>,
     seal_hash: Option<String>,
+    seal_number: Option<String>,
+    env_entity: Option<String>,
 }
 
 const OP_COLS: &str = "seq, id, device, hlc, kind, payload, occurred_at, recorded_at, \
-                       tz_offset_min, local_date, v, seal_seq, seal_prev, seal_hash";
+                       tz_offset_min, local_date, v, seal_seq, seal_prev, seal_hash, seal_number, env_entity";
 
 fn decode<P: OpPayload>(seq: i64, id: &str, raw: RawOp) -> Result<StoredOp<P>> {
     let bad = |reason: String| Error::Corrupt {
@@ -306,31 +391,120 @@ fn decode<P: OpPayload>(seq: i64, id: &str, raw: RawOp) -> Result<StoredOp<P>> {
                 seq: u64::try_from(seq).map_err(|e| bad(e.to_string()))?,
                 prev_hash,
                 hash,
+                number: raw.seal_number,
             }),
             (None, None, None) => None,
             _ => return Err(bad("incomplete seal columns".into())),
         },
+        entity_id: raw
+            .env_entity
+            .map(|e| e.parse().map_err(|err| bad(format!("entity_id: {err}"))))
+            .transpose()?,
     };
     let op = Op::from_wire(wire).map_err(|e| bad(e.to_string()))?;
     Ok(StoredOp { seq, op })
+}
+
+/// Insert ops on `c` (inside a transaction). Existence check first, then a plain `INSERT`.
+pub(crate) fn insert_ops<P: OpPayload>(c: &Connection, ops: &[Op<P>]) -> Result<AppendResult> {
+    let mut res = AppendResult::default();
+    {
+        let mut ins = c.prepare_cached(
+            "INSERT INTO ops (id, device, hlc, kind, entity_id, payload, \
+             occurred_at, recorded_at, tz_offset_min, local_date, v, \
+             seal_seq, seal_prev, seal_hash, class, seal_number, env_entity) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+        )?;
+        let mut seen = c.prepare_cached("SELECT 1 FROM ops WHERE id = ?1")?;
+        for op in ops {
+            let w = op.to_wire();
+            // Check first (an ignored INSERT would still burn an AUTOINCREMENT value). Plain INSERT, not OR IGNORE: a clash
+            // on another unique index (a sealed chain position) must fail loudly, never look like a duplicate id.
+            if seen.exists([w.id.to_string()])? {
+                res.duplicates.push(op.id);
+                continue;
+            }
+            let explicit = w.entity_id.map(|e| e.to_string());
+            let n = ins.execute(params![
+                w.id.to_string(),
+                w.device.to_string(),
+                w.hlc.to_string(),
+                w.kind,
+                explicit.clone().or_else(|| entity_of(&w.payload)),
+                w.payload.to_string(),
+                w.occurred_at,
+                w.recorded_at,
+                i64::from(w.tz_offset_min),
+                w.local_date.to_string(),
+                i64::from(w.v),
+                w.seal
+                    .as_ref()
+                    .map(|s| i64::try_from(s.seq).unwrap_or(i64::MAX)),
+                w.seal.as_ref().map(|s| s.prev_hash.as_str()),
+                w.seal.as_ref().map(|s| s.hash.as_str()),
+                if w.seal.is_some() { "sealed" } else { "draft" },
+                w.seal.as_ref().and_then(|s| s.number.as_deref()),
+                explicit,
+            ])?;
+            if n == 1 {
+                res.accepted.push(op.id);
+            } else {
+                res.duplicates.push(op.id);
+            }
+        }
+    }
+    res.cursor = c.query_row("SELECT COALESCE(MAX(seq), 0) FROM ops", [], |r| r.get(0))?;
+    Ok(res)
 }
 
 impl Store {
     /// Open (creating if needed) the database at `path`, run migrations and a
     /// quick integrity check.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::open_inner(path.as_ref(), None)
+        Self::open_inner(path.as_ref(), None, &[])
+    }
+
+    /// [`Store::open`] with the app's own migrations ([`StoreExt`]): they run after the kit's, once, and a
+    /// shipped one must never change.
+    pub fn open_ext<E: StoreExt>(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_inner(path.as_ref(), None, E::MIGRATIONS)
+    }
+
+    /// [`Store::open`] with every option: key (SQLCipher builds) and app migrations.
+    pub fn open_with(path: impl AsRef<Path>, options: &StoreOptions) -> Result<Self> {
+        #[cfg(not(feature = "sqlcipher"))]
+        if options.key.is_some() {
+            return Err(Error::Invalid(
+                "a database key was configured but this build has no SQLCipher (build kit-store with the `sqlcipher` feature)"
+                    .into(),
+            ));
+        }
+        Self::open_inner(
+            path.as_ref(),
+            options.key.as_deref(),
+            options.app_migrations,
+        )
     }
 
     /// Like [`Store::open`] for a SQLCipher database: `key` is applied (`PRAGMA key`) on every connection
     /// before anything else. Needs the `sqlcipher` cargo feature (not built on the dev host, see the crate docs).
     #[cfg(feature = "sqlcipher")]
     pub fn open_encrypted(path: impl AsRef<Path>, key: &str) -> Result<Self> {
-        Self::open_inner(path.as_ref(), Some(key))
+        Self::open_inner(path.as_ref(), Some(key), &[])
+    }
+
+    /// Change the SQLCipher key of the open database (`PRAGMA rekey`). The readers keep working (they re-read
+    /// the file header on the next transaction only after reopening: restart the process to be safe).
+    #[cfg(feature = "sqlcipher")]
+    pub fn rekey(&self, new_key: &str) -> Result<()> {
+        self.with_writer(|c| {
+            c.pragma_update(None, "rekey", crate::key::pragma_value(new_key))?;
+            Ok(())
+        })
     }
 
     #[cfg_attr(not(feature = "sqlcipher"), allow(unused_variables))]
-    fn open_inner(path: &Path, key: Option<&str>) -> Result<Self> {
+    fn open_inner(path: &Path, key: Option<&str>, app_migrations: &[&str]) -> Result<Self> {
         let path = path.to_path_buf();
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             create_private_dir(dir)?;
@@ -344,6 +518,7 @@ impl Store {
             return Err(Error::Invalid(format!("could not enable WAL (got {mode})")));
         }
         migrations().to_latest(&mut writer)?;
+        ext::run(&mut writer, app_migrations)?;
         // The data is personal: owner only. SQLite gives -wal and -shm the mode of the main file.
         restrict(&path, 0o600)?;
         for suffix in ["-wal", "-shm"] {
@@ -439,61 +614,60 @@ impl Store {
         ops: &[Op<P>],
         idem: impl FnOnce(&AppendResult) -> Option<IdempotencyEntry>,
     ) -> Result<AppendResult> {
-        self.with_writer(|c| {
-            let tx = c.transaction()?;
-            let mut res = AppendResult::default();
-            {
-                let mut ins = tx.prepare_cached(
-                    "INSERT INTO ops (id, device, hlc, kind, entity_id, payload, \
-                     occurred_at, recorded_at, tz_offset_min, local_date, v, \
-                     seal_seq, seal_prev, seal_hash) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-                )?;
-                let mut seen = tx.prepare_cached("SELECT 1 FROM ops WHERE id = ?1")?;
-                for op in ops {
-                    let w = op.to_wire();
-                    // Check first (an ignored INSERT would still burn an AUTOINCREMENT value). Plain INSERT, not OR IGNORE: a clash
-                    // on another unique index (a sealed chain position) must fail loudly, never look like a duplicate id.
-                    if seen.exists([w.id.to_string()])? {
-                        res.duplicates.push(op.id);
-                        continue;
-                    }
-                    let n = ins.execute(params![
-                        w.id.to_string(),
-                        w.device.to_string(),
-                        w.hlc.to_string(),
-                        w.kind,
-                        entity_of(&w.payload),
-                        w.payload.to_string(),
-                        w.occurred_at,
-                        w.recorded_at,
-                        i64::from(w.tz_offset_min),
-                        w.local_date.to_string(),
-                        i64::from(w.v),
-                        w.seal
-                            .as_ref()
-                            .map(|s| i64::try_from(s.seq).unwrap_or(i64::MAX)),
-                        w.seal.as_ref().map(|s| s.prev_hash.as_str()),
-                        w.seal.as_ref().map(|s| s.hash.as_str()),
-                    ])?;
-                    if n == 1 {
-                        res.accepted.push(op.id);
-                    } else {
-                        res.duplicates.push(op.id);
-                    }
-                }
-            }
-            res.cursor = tx.query_row("SELECT COALESCE(MAX(seq), 0) FROM ops", [], |r| r.get(0))?;
+        self.write(|tx| {
+            let res = tx.append_ops(ops)?;
             if let Some(e) = idem(&res) {
-                tx.execute(
-                    "INSERT OR REPLACE INTO idempotency (token_id, key, request_hash, response, \
-                     created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![e.token_id, e.key, e.request_hash, e.response, e.now],
-                )?;
+                tx.idempotency_put(&e)?;
             }
-            tx.commit()?;
-            Ok(res)
+            Ok::<_, Error>(res)
         })
+    }
+
+    /// Run `f` in one transaction on the writer connection: everything it does through the [`Tx`] (ops, the
+    /// app's own tables, idempotency record, outbox, confirmations) commits together or not at all. `Ok`
+    /// commits, `Err` rolls back. The writer lock is held for the duration: keep `f` short and SQL only.
+    ///
+    /// ```ignore
+    /// store.write(|tx| {
+    ///     let n: i64 = tx.query_row("UPDATE series SET next = next + 1 RETURNING next - 1", [], |r| r.get(0))?;
+    ///     tx.append_ops(&[sealed_op_with_number(n)])?;
+    ///     Ok::<_, kit_store::Error>(n)
+    /// })?;
+    /// ```
+    pub fn write<T, E: From<Error>>(
+        &self,
+        f: impl FnOnce(&mut Tx<'_>) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        let mut g = self
+            .writer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let inner = g.transaction().map_err(|e| E::from(Error::from(e)))?;
+        let mut tx = Tx { inner };
+        match f(&mut tx) {
+            Ok(v) => {
+                tx.inner.commit().map_err(|e| E::from(Error::from(e)))?;
+                Ok(v)
+            }
+            Err(e) => Err(e), // dropping `tx` rolls back
+        }
+    }
+
+    /// Run read only SQL on a reader connection (the app's own queries and projections).
+    pub fn read<T, E: From<Error>>(
+        &self,
+        f: impl FnOnce(&Connection) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        let start = self.next_reader.fetch_add(1, Ordering::Relaxed);
+        for i in 0..self.readers.len() {
+            if let Ok(g) = self.readers[(start + i) % self.readers.len()].try_lock() {
+                return f(&g);
+            }
+        }
+        let g = self.readers[start % self.readers.len()]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        f(&g)
     }
 
     /// Ops with `seq > after`, ascending, at most `limit`.
@@ -598,7 +772,7 @@ impl Store {
 
     // ---- tokens ------------------------------------------------------------
 
-    /// Store a new token by hash. Fails if the hash already exists.
+    /// Store a new token by hash: a human token that may commit, unrestricted. Fails if the hash already exists.
     pub fn create_token(
         &self,
         name: &str,
@@ -606,18 +780,43 @@ impl Store {
         sha256: &str,
         now: i64,
     ) -> Result<TokenRecord> {
+        self.create_token_with(&NewToken::human(name, scope, sha256, now))
+    }
+
+    /// Store a new token with the full model (kind, commit right, entity limit, capabilities, expiry, address
+    /// allow-list).
+    pub fn create_token_with(&self, t: &NewToken) -> Result<TokenRecord> {
+        let list = |v: &Vec<String>| serde_json::to_string(v).unwrap_or_else(|_| "[]".into());
         self.with_writer(|c| {
             c.execute(
-                "INSERT INTO tokens (name, scope, sha256, created_at) VALUES (?1, ?2, ?3, ?4)",
-                params![name, scope_str(scope), sha256, now],
+                "INSERT INTO tokens (name, scope, sha256, created_at, kind, can_commit, entities, capabilities, \
+                 expires_at, ip_allowlist) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    t.name,
+                    scope_str(t.scope),
+                    t.sha256,
+                    t.now,
+                    t.kind.as_str(),
+                    i64::from(t.can_commit),
+                    list(&t.entities),
+                    list(&t.capabilities),
+                    t.expires_at,
+                    list(&t.ip_allowlist),
+                ],
             )?;
             Ok(TokenRecord {
                 id: c.last_insert_rowid(),
-                name: name.to_owned(),
-                scope,
-                created_at: now,
+                name: t.name.clone(),
+                scope: t.scope,
+                created_at: t.now,
                 last_used_at: None,
                 revoked_at: None,
+                kind: t.kind,
+                can_commit: t.can_commit,
+                entities: t.entities.clone(),
+                capabilities: t.capabilities.clone(),
+                expires_at: t.expires_at,
+                ip_allowlist: t.ip_allowlist.clone(),
             })
         })
     }
@@ -635,19 +834,31 @@ impl Store {
         })
     }
 
-    fn token_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(TokenRecord, String)> {
+    const TOKEN_COLS: &'static str = "id, name, scope, created_at, last_used_at, revoked_at, kind, can_commit, \
+                                      entities, capabilities, expires_at, ip_allowlist";
+
+    fn token_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TokenRecord> {
         let scope: String = r.get(2)?;
-        Ok((
-            TokenRecord {
-                id: r.get(0)?,
-                name: r.get(1)?,
-                scope: Scope::Read,
-                created_at: r.get(3)?,
-                last_used_at: r.get(4)?,
-                revoked_at: r.get(5)?,
-            },
-            scope,
-        ))
+        let kind: String = r.get(6)?;
+        let list = |i: usize| -> rusqlite::Result<Vec<String>> {
+            let t: String = r.get(i)?;
+            Ok(serde_json::from_str(&t).unwrap_or_default())
+        };
+        Ok(TokenRecord {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            // an unreadable scope or kind never widens access: they fall back to the least privilege
+            scope: parse_scope(&scope).unwrap_or(Scope::Read),
+            created_at: r.get(3)?,
+            last_used_at: r.get(4)?,
+            revoked_at: r.get(5)?,
+            kind: CallerKind::parse(&kind).unwrap_or(CallerKind::Integration),
+            can_commit: r.get::<_, i64>(7)? != 0,
+            entities: list(8)?,
+            capabilities: list(9)?,
+            expires_at: r.get(10)?,
+            ip_allowlist: list(11)?,
+        })
     }
 
     /// Look a token up by the SHA-256 of its secret (revoked rows included).
@@ -656,17 +867,16 @@ impl Store {
         self.with_reader(|c| {
             let row = c
                 .query_row(
-                    "SELECT id, name, scope, created_at, last_used_at, revoked_at, sha256 \
-                     FROM tokens WHERE sha256 = ?1",
+                    &format!(
+                        "SELECT {}, sha256 FROM tokens WHERE sha256 = ?1",
+                        Self::TOKEN_COLS
+                    ),
                     [sha256],
-                    |r| Ok((Self::token_from_row(r)?, r.get::<_, String>(6)?)),
+                    |r| Ok((Self::token_from_row(r)?, r.get::<_, String>(12)?)),
                 )
                 .optional()?;
             match row {
-                Some(((mut t, s), stored)) if crate::tokens::hashes_equal(&stored, sha256) => {
-                    t.scope = parse_scope(&s)?;
-                    Ok(Some(t))
-                }
+                Some((t, stored)) if crate::tokens::hashes_equal(&stored, sha256) => Ok(Some(t)),
                 _ => Ok(None),
             }
         })
@@ -675,17 +885,12 @@ impl Store {
     /// All tokens, oldest first.
     pub fn list_tokens(&self) -> Result<Vec<TokenRecord>> {
         self.with_reader(|c| {
-            let mut st = c.prepare(
-                "SELECT id, name, scope, created_at, last_used_at, revoked_at FROM tokens ORDER BY id",
-            )?;
+            let mut st = c.prepare(&format!(
+                "SELECT {} FROM tokens ORDER BY id",
+                Self::TOKEN_COLS
+            ))?;
             let rows = st.query_map([], Self::token_from_row)?;
-            let mut out = Vec::new();
-            for r in rows {
-                let (mut t, s) = r?;
-                t.scope = parse_scope(&s)?;
-                out.push(t);
-            }
-            Ok(out)
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
     }
 
@@ -1063,6 +1268,102 @@ impl Store {
         })
     }
 
+    /// Store a snapshot with metadata (the app's format number, creation time, free form extras).
+    pub fn put_snapshot(&self, seq: i64, bytes: &[u8], meta: &SnapshotMeta) -> Result<i64> {
+        self.with_writer(|c| {
+            c.execute(
+                "INSERT INTO snapshots (up_to_seq, format, created_at, data, meta) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![seq, i64::from(meta.format), meta.created_at, bytes, meta.extra.to_string()],
+            )?;
+            Ok(c.last_insert_rowid())
+        })
+    }
+
+    /// The newest snapshot whatever its format (the app compares `meta.format` and ignores stale ones).
+    pub fn latest_snapshot(&self) -> Result<Option<Snapshot>> {
+        self.with_reader(|c| {
+            Ok(c.query_row(
+                "SELECT up_to_seq, data, format, created_at, meta FROM snapshots \
+                 ORDER BY up_to_seq DESC, id DESC LIMIT 1",
+                [],
+                |r| {
+                    let meta: String = r.get(4)?;
+                    Ok(Snapshot {
+                        seq: r.get(0)?,
+                        bytes: r.get(1)?,
+                        meta: SnapshotMeta {
+                            format: u32::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
+                            created_at: r.get(3)?,
+                            extra: serde_json::from_str(&meta).unwrap_or_default(),
+                        },
+                    })
+                },
+            )
+            .optional()?)
+        })
+    }
+
+    // ---- outbox ----------------------------------------------------------------
+
+    /// Queue a side effect outside of a transaction (see [`Tx::outbox_enqueue`] for the atomic form).
+    pub fn outbox_enqueue(&self, e: &SideEffect, now: i64) -> Result<bool> {
+        self.with_writer(|c| outbox::enqueue(c, e, now))
+    }
+
+    /// Pending effects that are due (`next_at <= now`), oldest first.
+    pub fn outbox_due(&self, now: i64, limit: usize) -> Result<Vec<OutboxItem>> {
+        self.with_reader(|c| outbox::due(c, now, limit))
+    }
+
+    /// Mark an effect executed.
+    pub fn outbox_done(&self, id: i64, now: i64) -> Result<()> {
+        self.with_writer(|c| outbox::done(c, id, now))
+    }
+
+    /// Schedule another attempt at `next_at`.
+    pub fn outbox_retry(&self, id: i64, next_at: i64, error: &str) -> Result<()> {
+        self.with_writer(|c| outbox::retry(c, id, next_at, error))
+    }
+
+    /// Give up on an effect (it stays in the table, state `dead`).
+    pub fn outbox_dead(&self, id: i64, error: &str) -> Result<()> {
+        self.with_writer(|c| outbox::dead(c, id, error))
+    }
+
+    /// Put a dead effect back in the queue; false when it is not dead.
+    pub fn outbox_requeue(&self, id: i64, now: i64) -> Result<bool> {
+        self.with_writer(|c| outbox::requeue(c, id, now))
+    }
+
+    /// Counts per state.
+    pub fn outbox_stats(&self) -> Result<OutboxStats> {
+        self.with_reader(outbox::stats)
+    }
+
+    /// Delete executed effects older than `before` (ms).
+    pub fn outbox_purge_done(&self, before: i64) -> Result<usize> {
+        self.with_writer(|c| outbox::purge_done(c, before))
+    }
+
+    // ---- access log ----------------------------------------------------------------
+
+    /// Append to the append only access log.
+    pub fn access_log_append(
+        &self,
+        at: i64,
+        token_id: Option<i64>,
+        command: &str,
+        entity: Option<&str>,
+        outcome: &str,
+    ) -> Result<()> {
+        self.write(|tx| tx.access_log_append(at, token_id, command, entity, outcome))
+    }
+
+    /// Number of access log rows.
+    pub fn access_log_count(&self) -> Result<i64> {
+        self.with_reader(|c| Ok(c.query_row("SELECT COUNT(*) FROM access_log", [], |r| r.get(0))?))
+    }
+
     // ---- sealed chain -------------------------------------------------------
 
     /// Re-verify the hash chain of every sealed op in the database (see `kit_oplog::verify_chain`).
@@ -1104,5 +1405,26 @@ impl Store {
             c.execute_batch("PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE);")?;
             Ok(())
         })
+    }
+}
+
+impl ConfirmationStore for Store {
+    fn create(&self, new: &NewConfirmation) -> Result<Confirmation> {
+        self.with_writer(|c| confirm::create(c, new))
+    }
+    fn peek(&self, id: &str) -> Result<Option<Confirmation>> {
+        self.with_reader(|c| confirm::peek(c, id))
+    }
+    fn consume(
+        &self,
+        id: &str,
+        command: &str,
+        input_hash: Option<&str>,
+        now: i64,
+    ) -> Result<Confirmation> {
+        self.with_writer(|c| confirm::consume(c, id, command, input_hash, now))
+    }
+    fn purge(&self, before: i64) -> Result<usize> {
+        self.with_writer(|c| confirm::purge(c, before))
     }
 }

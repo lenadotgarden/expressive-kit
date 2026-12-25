@@ -45,6 +45,7 @@ impl Kit {
             },
             v: 1,
             seal: None,
+            entity_id: None,
         }
     }
     fn item_create(&mut self, id: Id) -> Op {
@@ -105,7 +106,7 @@ fn some_ops(n: usize) -> Vec<Op> {
 fn open_creates_wal_strict_schema_and_version() {
     let d = TmpDir::new();
     let s = Store::open(d.path().join("sub/app.db")).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 5);
+    assert_eq!(s.schema_version().unwrap(), 8);
     assert_eq!(s.op_count().unwrap(), 0);
     assert_eq!(s.cursor().unwrap(), 0);
     s.quick_check().unwrap();
@@ -126,7 +127,7 @@ fn reopen_is_idempotent_and_keeps_data() {
     }
     let s = Store::open(&p).unwrap();
     assert_eq!(s.op_count().unwrap(), 4);
-    assert_eq!(s.schema_version().unwrap(), 5);
+    assert_eq!(s.schema_version().unwrap(), 8);
 }
 
 #[test]
@@ -658,7 +659,11 @@ fn a_lilac_shaped_v3_database_is_upgraded_in_place() {
     ] {
         assert!(cols.contains(&lilac_col.to_string()), "{lilac_col}");
     }
-    assert_eq!(cols.len(), 15, "12 Lilac columns + 3 seal columns");
+    assert_eq!(
+        cols.len(),
+        18,
+        "12 Lilac columns + 3 seal columns + class, seal_number, env_entity"
+    );
 }
 
 #[test]
