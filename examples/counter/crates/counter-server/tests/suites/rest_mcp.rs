@@ -267,7 +267,17 @@ async fn mcp_lists_tools_runs_them_and_honours_scope_and_confirmation() {
     let h = Harness::new();
     let tools = h.rpc(&h.write, "tools/list", json!({})).await;
     let list = tools["result"]["tools"].as_array().unwrap();
-    assert_eq!(list.len(), 10, "one tool per command");
+    assert_eq!(
+        list.len(),
+        9,
+        "the tools the write scope may call (admin commands are hidden)"
+    );
+    let all = h.rpc(&h.admin, "tools/list", json!({})).await;
+    assert_eq!(
+        all["result"]["tools"].as_array().unwrap().len(),
+        12,
+        "one tool per command"
+    );
     let del = list.iter().find(|t| t["name"] == "counter_delete").unwrap();
     assert!(del["inputSchema"]["properties"]["confirm"].is_object());
     assert_eq!(del["annotations"]["destructiveHint"], true);

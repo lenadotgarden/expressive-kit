@@ -528,6 +528,17 @@
             "$ref": "#/components/schemas/Id",
             "description": "Writing device."
           },
+          "entity_id": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Id",
+                "description": "Entity the op is about (optional, omitted from the JSON when absent)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "hlc": {
             "$ref": "#/components/schemas/Hlc",
             "description": "Hybrid logical clock."
@@ -1078,6 +1089,13 @@
           "hash": {
             "description": "Lower-case hex SHA-256 over the previous hash and the canonical form of this op.",
             "type": "string"
+          },
+          "number": {
+            "description": "Optional app defined number of the sealed fact inside its own sequence (an invoice number, a journal\nnumber). Opaque to the kit; it is covered by the hash. Allocated by the server inside the same transaction\nthat stores the op (see `Store::write`).",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "prev_hash": {
             "description": "Lower-case hex SHA-256 of the previous link (64 zeros for the first one).",
@@ -2581,6 +2599,290 @@
         "x-kit-idempotency": "key_required",
         "x-kit-needs-confirmation": false,
         "x-kit-scope": "admin"
+      }
+    },
+    "/api/v1/commands/period_close_approved": {
+      "post": {
+        "description": "Close the period prepared by `period_close_prepare`: pass its `confirmation_id`. Single use, needs commit rights, sealed and immutable.",
+        "operationId": "command_period_close_approved",
+        "parameters": [
+          {
+            "description": "Retrying a mutating call with the same key (per token, 24 h) returns the first result without applying it again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "confirmation_id": "<id>"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/CloseIn"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "cursor": {
+                      "description": "server cursor after the call",
+                      "format": "int64",
+                      "type": "integer"
+                    },
+                    "ops_applied": {
+                      "description": "ids of the ops appended by this call",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "output": {
+                      "$ref": "#/components/schemas/PeriodCard"
+                    }
+                  },
+                  "required": [
+                    "output",
+                    "ops_applied",
+                    "cursor"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Command result"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The token scope is below the command's scope"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unknown command or entity"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict, or Idempotency-Key reused with a different request"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid input (`bad_input`, `invalid_value`, `invalid_op`)"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The command needs explicit confirmation (`X-Confirm: true`)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Close the period prepared by `period_close_prepare`: pass its `confirmation_id`",
+        "tags": [
+          "commands"
+        ],
+        "x-kit-command": "period_close_approved",
+        "x-kit-consumes-confirmation": true,
+        "x-kit-idempotency": "key_recommended",
+        "x-kit-needs-confirmation": false,
+        "x-kit-scope": "admin",
+        "x-kit-server-only": true,
+        "x-kit-tier": "commit"
+      }
+    },
+    "/api/v1/commands/period_close_prepare": {
+      "post": {
+        "description": "Preview closing a period and get a confirmation (valid ten minutes, bound to this input). Writes nothing. A caller without commit rights gets an approval_url for a person.",
+        "operationId": "command_period_close_prepare",
+        "parameters": [
+          {
+            "description": "Retrying a mutating call with the same key (per token, 24 h) returns the first result without applying it again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "label": "2026-12"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/CloseIn"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "cursor": {
+                      "description": "server cursor after the call",
+                      "format": "int64",
+                      "type": "integer"
+                    },
+                    "ops_applied": {
+                      "description": "ids of the ops appended by this call",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "output": {
+                      "$ref": "#/components/schemas/PeriodCard"
+                    }
+                  },
+                  "required": [
+                    "output",
+                    "ops_applied",
+                    "cursor"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Command result"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The token scope is below the command's scope"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unknown command or entity"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict, or Idempotency-Key reused with a different request"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid input (`bad_input`, `invalid_value`, `invalid_op`)"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The command needs explicit confirmation (`X-Confirm: true`)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Preview closing a period and get a confirmation (valid ten minutes, bound to this input)",
+        "tags": [
+          "commands"
+        ],
+        "x-kit-command": "period_close_prepare",
+        "x-kit-idempotency": "natural",
+        "x-kit-needs-confirmation": false,
+        "x-kit-prepares": "period_close_approved",
+        "x-kit-scope": "admin",
+        "x-kit-server-only": true,
+        "x-kit-tier": "prepare"
       }
     },
     "/api/v1/commands/period_list": {
@@ -4693,6 +4995,54 @@
           }
         },
         "summary": "Liveness: the database answers.",
+        "tags": [
+          "meta"
+        ]
+      }
+    },
+    "/metrics": {
+      "get": {
+        "operationId": "metrics",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {}
+            },
+            "description": "Prometheus text"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Prometheus text exposition (admin).",
+        "tags": [
+          "meta"
+        ]
+      }
+    },
+    "/readyz": {
+      "get": {
+        "operationId": "readyz",
+        "responses": {
+          "200": {
+            "description": "Ready"
+          },
+          "503": {
+            "description": "Not ready"
+          }
+        },
+        "summary": "Readiness: the database answers and every extra check the app registered passes.",
         "tags": [
           "meta"
         ]

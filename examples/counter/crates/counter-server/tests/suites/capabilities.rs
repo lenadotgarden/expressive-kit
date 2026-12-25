@@ -1,0 +1,242 @@
+//! The kit capabilities the counter example exercises end to end: sealed command, prepare and commit with a
+//! confirmation, an outbox side effect with retry, a scheduled job, tier aware MCP, metrics and readiness.
+
+use crate::common::{Harness, NOW};
+use axum::http::Method;
+use kit_registry::{CallerKind, Scope};
+use kit_store::NewToken;
+use kit_store::tokens::{generate_token, hash_token};
+use serde_json::{Value, json};
+use std::sync::atomic::Ordering;
+
+/// An admin token that is an agent and may not commit.
+fn agent(h: &Harness) -> String {
+    let s = generate_token("cnt_");
+    let mut t = NewToken::human("agent", Scope::Admin, &hash_token(&s), NOW);
+    t.kind = CallerKind::Agent;
+    t.can_commit = false;
+    h.app.store().create_token_with(&t).unwrap();
+    s
+}
+
+async fn prepare(h: &Harness, token: &str, label: &str) -> Value {
+    let r = h
+        .post(
+            "/api/v1/commands/period_close_prepare",
+            token,
+            json!({"label": label}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    r.json()["output"].clone()
+}
+
+async fn approve(h: &Harness, token: &str, id: &str, extra: Value) -> crate::common::Resp {
+    let mut body = json!({"confirmation_id": id});
+    if let (Some(b), Some(e)) = (body.as_object_mut(), extra.as_object()) {
+        b.extend(e.clone());
+    }
+    h.send(
+        Method::POST,
+        "/api/v1/commands/period_close_approved",
+        Some(token),
+        Some(body),
+        &[],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn agent_prepares_person_commits_once_with_the_prepared_input() {
+    let h = Harness::new();
+    h.out("counter_create", json!({"name": "a"})).await;
+    let agent = agent(&h);
+    let before = h.app.op_count();
+
+    let out = prepare(&h, &agent, "2026-prep").await;
+    assert_eq!(h.app.op_count(), before, "a prepare writes nothing");
+    let id = out["confirmation"]["id"].as_str().unwrap().to_owned();
+    assert!(
+        out["approval_url"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("/approve/{id}")),
+        "an agent that cannot commit gets an approval url: {out}"
+    );
+
+    // the agent cannot commit
+    let r = approve(&h, &agent, &id, json!({})).await;
+    assert_eq!(r.status, 403, "{}", r.text());
+    assert_eq!(r.json()["code"], "needs_confirmation");
+
+    // a person cannot swap the input
+    let r = approve(&h, &h.admin, &id, json!({"label": "2026-other"})).await;
+    assert!(r.status.is_client_error(), "{}", r.text());
+    assert_eq!(r.json()["code"], "confirmation_mismatch");
+
+    // the person commits: sealed, chained
+    let r = approve(&h, &h.admin, &id, json!({})).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()["output"]["label"], "2026-prep");
+    let v = h.out("ledger_verify", json!({})).await;
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["len"], 1);
+
+    // single use
+    let r = approve(&h, &h.admin, &id, json!({})).await;
+    assert!(r.status.is_client_error());
+    assert_eq!(r.json()["code"], "confirmation_consumed");
+}
+
+#[tokio::test]
+async fn a_confirmation_expires_after_ten_minutes() {
+    let h = Harness::new();
+    let out = prepare(&h, &h.admin, "2026-late").await;
+    let id = out["confirmation"]["id"].as_str().unwrap().to_owned();
+    h.clock.fetch_add(10 * 60_000 + 1, Ordering::SeqCst);
+    let r = approve(&h, &h.admin, &id, json!({})).await;
+    assert!(r.status.is_client_error());
+    assert_eq!(r.json()["code"], "confirmation_expired");
+}
+
+#[tokio::test]
+async fn mcp_hides_commit_tools_from_callers_that_cannot_commit() {
+    let h = Harness::new();
+    let agent = agent(&h);
+    let names = |v: &Value| -> Vec<String> {
+        v["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let a = h.rpc(&agent, "tools/list", json!({})).await;
+    let a_names = names(&a);
+    assert!(a_names.contains(&"period_close_prepare".to_owned()));
+    assert!(!a_names.contains(&"period_close_approved".to_owned()));
+    let p = h.rpc(&h.admin, "tools/list", json!({})).await;
+    assert!(names(&p).contains(&"period_close_approved".to_owned()));
+    // annotations follow the tier
+    let list = a["result"]["tools"].as_array().unwrap();
+    let tool = |n: &str| list.iter().find(|t| t["name"] == n).unwrap();
+    assert_eq!(tool("counter_list")["annotations"]["readOnlyHint"], true);
+    assert_eq!(tool("counter_list")["annotations"]["idempotentHint"], true);
+    assert_eq!(tool("counter_incr")["annotations"]["readOnlyHint"], false);
+}
+
+#[tokio::test]
+async fn closing_a_period_runs_its_side_effect_through_the_outbox_with_retry() {
+    let h = Harness::new();
+    h.out("counter_create", json!({"name": "a"})).await;
+    let r = h
+        .send(
+            Method::POST,
+            "/api/v1/commands/period_close",
+            Some(&h.admin),
+            Some(json!({"label": "flaky-1"})),
+            &[("idempotency-key", "k-flaky")],
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let key = "period:flaky-1";
+    let sent = || counter_server::delivered().iter().any(|(k, _)| k == key);
+    // the row is stored with the ops, nothing has gone out yet
+    assert_eq!(h.app.store().outbox_stats().unwrap().pending, 1);
+    assert!(!sent());
+    // first try fails transiently and is scheduled for later
+    h.app.run_job("outbox").await.unwrap();
+    assert!(!sent());
+    assert_eq!(h.app.store().outbox_stats().unwrap().pending, 1);
+    // not due yet: nothing happens
+    h.app.run_job("outbox").await.unwrap();
+    assert!(!sent());
+    // after the backoff it goes out once
+    h.clock.fetch_add(10_000, Ordering::SeqCst);
+    h.app.run_job("outbox").await.unwrap();
+    assert!(sent());
+    assert_eq!(h.app.store().outbox_stats().unwrap().done, 1);
+    h.clock.fetch_add(10_000, Ordering::SeqCst);
+    h.app.run_job("outbox").await.unwrap();
+    assert_eq!(
+        counter_server::delivered()
+            .iter()
+            .filter(|(k, _)| k == key)
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_permanently_failing_effect_is_parked_as_dead() {
+    let h = Harness::new();
+    let r = h
+        .send(
+            Method::POST,
+            "/api/v1/commands/period_close",
+            Some(&h.admin),
+            Some(json!({"label": "dead-1"})),
+            &[("idempotency-key", "k-dead")],
+        )
+        .await;
+    assert_eq!(r.status, 200);
+    h.app.run_job("outbox").await.unwrap();
+    let st = h.app.store().outbox_stats().unwrap();
+    assert_eq!((st.pending, st.dead), (0, 1));
+}
+
+#[tokio::test]
+async fn named_jobs_run_report_and_show_in_metrics_and_readiness() {
+    let h = Harness::new();
+    h.out("counter_create", json!({"name": "a"})).await;
+    h.app.run_job("ledger_audit").await.unwrap();
+    assert!(h.app.run_job("no_such_job").await.is_err());
+    let stats = h.app.job_stats();
+    assert_eq!(stats["ledger_audit"].last_ok, Some(true));
+
+    // /metrics needs an admin token
+    let r = h.get("/metrics", &h.write).await;
+    assert_eq!(r.status, 403);
+    let r = h.get("/metrics", &h.admin).await;
+    assert_eq!(r.status, 200);
+    assert!(r.header("content-type").starts_with("text/plain"));
+    let t = r.text();
+    assert!(t.contains("kit_commands_total{"), "{t}");
+    assert!(
+        t.contains("kit_job_last_run_timestamp_seconds{job=\"ledger_audit\"}"),
+        "{t}"
+    );
+    assert!(!t.contains(&h.admin), "metrics never carry secrets");
+
+    // liveness and readiness are open
+    let r = h.send(Method::GET, "/healthz", None, None, &[]).await;
+    assert_eq!(r.status, 200);
+    let r = h.send(Method::GET, "/readyz", None, None, &[]).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()["status"], "ready");
+}
+
+#[tokio::test]
+async fn commands_other_than_reads_land_in_the_append_only_access_log() {
+    let h = Harness::new();
+    h.out("counter_create", json!({"name": "a"})).await;
+    h.out("counter_list", json!({})).await;
+    let n: i64 = h
+        .app
+        .store()
+        .read(|c| {
+            c.query_row("SELECT COUNT(*) FROM access_log", [], |r| r.get(0))
+                .map_err(kit_store::Error::from)
+        })
+        .unwrap();
+    assert_eq!(n, 1, "the read is not logged, the write is");
+    let e = h
+        .app
+        .store()
+        .write(|tx| {
+            tx.execute_batch("DELETE FROM access_log")
+                .map_err(kit_store::Error::from)
+        })
+        .unwrap_err();
+    assert!(e.to_string().to_lowercase().contains("append"), "{e}");
+}

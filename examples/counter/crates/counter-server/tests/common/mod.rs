@@ -103,7 +103,10 @@ impl Harness {
             let n = counter.fetch_add(1, Ordering::SeqCst);
             Id::from_u128(0x0190_0000_0000_7000_8000_0000_0000_0000 | (u128::from(n) << 32))
         });
-        let app = AppState::<CounterApp>::open_with(cfg, clock_of(&clock), ids).expect("open app");
+        let app = counter_server::builder()
+            .tier_budgets(kit_server::TierBudgets::default())
+            .open(cfg, clock_of(&clock), ids)
+            .expect("open app");
         let mk = |name: &str, scope: Scope| {
             let s = generate_token("cnt_");
             app.store()

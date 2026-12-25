@@ -10,6 +10,8 @@
 
 mod common;
 
+#[path = "suites/capabilities.rs"]
+mod capabilities;
 #[path = "suites/pairing.rs"]
 mod pairing;
 #[path = "suites/perf.rs"]
