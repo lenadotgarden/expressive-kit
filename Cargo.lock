@@ -461,6 +461,53 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
+name = "counter-domain"
+version = "0.1.0"
+dependencies = [
+ "kit-hlc",
+ "kit-oplog",
+ "kit-registry",
+ "proptest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "utoipa",
+]
+
+[[package]]
+name = "counter-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64ct",
+ "counter-domain",
+ "futures",
+ "http-body-util",
+ "kit-hlc",
+ "kit-oplog",
+ "kit-registry",
+ "kit-server",
+ "kit-store",
+ "p256",
+ "rusqlite",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+]
+
+[[package]]
+name = "counter-wasm"
+version = "0.1.0"
+dependencies = [
+ "counter-domain",
+ "kit-wasm-bindings",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "cpubits"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

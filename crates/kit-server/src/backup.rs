@@ -1,6 +1,6 @@
 //! Backups: `VACUUM INTO` snapshots verified with `PRAGMA integrity_check`, rotation and the nightly task.
 
-use crate::domain::ServerDomain;
+use crate::domain::ServerApp;
 use crate::app::{AppState, Inner};
 use crate::error::{ApiError, ApiResult};
 use serde::Serialize;
@@ -56,7 +56,7 @@ pub fn rotate(dir: &Path, prefix: &str, keep: usize) -> std::io::Result<(usize, 
 }
 
 /// Write one backup and rotate (blocking).
-pub fn run_backup<D: ServerDomain>(inner: &Inner<D>) -> ApiResult<BackupInfo> {
+pub fn run_backup<D: ServerApp>(inner: &Inner<D>) -> ApiResult<BackupInfo> {
     let dir = inner.config.backup_path();
     let created_at = inner.now();
     let path = dir.join(backup_file_name(D::NAME, created_at));
@@ -105,7 +105,7 @@ fn newest_backup_age_ms(dir: &Path, prefix: &str, now_ms: i64) -> Option<i64> {
 
 /// Spawn the nightly backup loop. Also takes a catch-up backup at startup when
 /// the newest one is older than 26 hours (or missing).
-pub fn spawn_nightly<D: ServerDomain>(app: AppState<D>) -> tokio::task::JoinHandle<()> {
+pub fn spawn_nightly<D: ServerApp>(app: AppState<D>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut shutdown = app.shutdown_signal();
         let startup = app.clone();

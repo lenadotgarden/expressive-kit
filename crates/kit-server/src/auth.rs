@@ -1,6 +1,6 @@
 //! Bearer-token authentication and scope checks.
 
-use crate::domain::ServerDomain;
+use crate::domain::ServerApp;
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
 use crate::guard::client_ip;
@@ -52,7 +52,7 @@ pub fn bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
 }
 
 /// Resolve a presented secret to a live token.
-pub async fn authenticate<D: ServerDomain>(app: &AppState<D>, secret: &str) -> ApiResult<AuthInfo> {
+pub async fn authenticate<D: ServerApp>(app: &AppState<D>, secret: &str) -> ApiResult<AuthInfo> {
     if !secret.starts_with(D::TOKEN_PREFIX) && secret.len() < 32 {
         // cheap rejection of obvious garbage; real tokens are 56 chars
         return Err(ApiError::unauthorized(
@@ -91,7 +91,7 @@ pub async fn authenticate<D: ServerDomain>(app: &AppState<D>, secret: &str) -> A
 ///
 /// Failed attempts are counted per client address (see [`crate::guard::AuthGuard`]); an address
 /// over the limit is answered `429` before any token is looked up.
-pub async fn require_auth<D: ServerDomain>(State(app): State<AppState<D>>, mut req: Request, next: Next) -> Response {
+pub async fn require_auth<D: ServerApp>(State(app): State<AppState<D>>, mut req: Request, next: Next) -> Response {
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()

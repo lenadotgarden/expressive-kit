@@ -1,7 +1,14 @@
-//! [`ServerDomain`]: everything an app tells the generic server.
+//! [`ServerApp`]: everything an app tells the generic server.
+//!
+//! The trait is implemented on a small marker type of the **server crate** (`struct CounterApp;`), not on the
+//! domain type: the orphan rule forbids implementing a kit trait for a type of another crate, and it keeps
+//! the domain crate free of server dependencies (it must build for wasm32).
 
-use kit_oplog::{CoreError, Op, OpLog};
+use kit_oplog::{CoreError, Domain, Op, OpLog};
 use kit_registry::{CommandSet, CtxEnv};
+
+/// The op payload type of the domain behind a [`ServerApp`].
+pub type Payload<D> = <<D as ServerApp>::Domain as Domain>::Payload;
 use serde_json::Value;
 
 /// HTTP verb of an [`Alias`].
@@ -87,7 +94,7 @@ pub struct Notification {
     pub url: String,
 }
 
-/// "Now" in the server's time zone, handed to [`ServerDomain::due_notifications`].
+/// "Now" in the server's time zone, handed to [`ServerApp::due_notifications`].
 #[derive(Debug, Clone)]
 pub struct LocalNow {
     /// UTC instant (ms).
@@ -98,11 +105,13 @@ pub struct LocalNow {
     pub minutes: i32,
 }
 
-/// A domain that runs behind the generic server.
+/// An app that runs behind the generic server: its domain plus naming and hooks.
 ///
-/// Implement it on the same marker type as [`kit_oplog::Domain`] and [`CommandSet`]. Every item with a
-/// default can be left out; the minimum is the three consts.
-pub trait ServerDomain: CommandSet + Send + Sync + 'static {
+/// Every item with a default can be left out; the minimum is `Domain` and the three consts.
+pub trait ServerApp: Send + Sync + 'static {
+    /// The domain (op payloads, state, commands). Lives in the domain crate.
+    type Domain: CommandSet;
+
     /// Lower-case app name: database file `<NAME>.db`, backup prefix `<NAME>-`, problem URN `urn:<NAME>:problem:`,
     /// binary name in the CLI help.
     const NAME: &'static str;
@@ -137,10 +146,10 @@ pub trait ServerDomain: CommandSet + Send + Sync + 'static {
     /// `fresh` are the ops just stored; `log` already contains them. The server stores what you return as
     /// server-authored ops (sealed kinds are sealed for you). Must be idempotent and converge.
     fn after_ingest(
-        _log: &OpLog<Self>,
-        _fresh: &[Op<<Self as kit_oplog::Domain>::Payload>],
+        _log: &OpLog<Self::Domain>,
+        _fresh: &[Op<Payload<Self>>],
         _env: CtxEnv,
-    ) -> Result<Vec<Op<<Self as kit_oplog::Domain>::Payload>>, CoreError> {
+    ) -> Result<Vec<Op<Payload<Self>>>, CoreError> {
         Ok(Vec::new())
     }
 
@@ -151,7 +160,7 @@ pub trait ServerDomain: CommandSet + Send + Sync + 'static {
 
     /// Notifications that are due for one subscription now. Called once per device per scheduler pass;
     /// the server sends each `(id)` at most once per device. Default: none.
-    fn due_notifications(_log: &OpLog<Self>, _prefs: &Value, _now: &LocalNow) -> Vec<Notification> {
+    fn due_notifications(_log: &OpLog<Self::Domain>, _prefs: &Value, _now: &LocalNow) -> Vec<Notification> {
         Vec::new()
     }
 }

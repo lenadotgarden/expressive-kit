@@ -1,4 +1,4 @@
-//! MCP server (streamable HTTP, stateless). Every registry command is a tool, `ServerDomain::mcp_resources`
+//! MCP server (streamable HTTP, stateless). Every registry command is a tool, `ServerApp::mcp_resources`
 //! and `mcp_prompts` are resources and prompts.
 //!
 //! Auth is the same bearer middleware as REST: the middleware stores [`AuthInfo`] in the request
@@ -7,7 +7,7 @@
 //! Commands flagged `needs_confirmation` get an extra boolean argument `confirm`; without `confirm: true` the
 //! tool answers `confirmation_required` and does nothing. The flag is stripped before dispatch.
 
-use crate::domain::ServerDomain;
+use crate::domain::{Payload, ServerApp};
 use crate::app::{AppState, CommandMeta};
 use crate::auth::AuthInfo;
 use crate::error::ApiError;
@@ -28,11 +28,11 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 /// The MCP handler; cheap to clone.
-pub struct KitMcp<D: ServerDomain> {
+pub struct KitMcp<D: ServerApp> {
     app: AppState<D>,
 }
 
-impl<D: ServerDomain> Clone for KitMcp<D> {
+impl<D: ServerApp> Clone for KitMcp<D> {
     fn clone(&self) -> Self {
         KitMcp {
             app: self.app.clone(),
@@ -63,7 +63,7 @@ fn to_object(v: &Value) -> Arc<Map<String, Value>> {
 }
 
 /// Build the MCP tool list from the registry.
-pub fn tools<D: ServerDomain>(app: &AppState<D>) -> Vec<Tool> {
+pub fn tools<D: ServerApp>(app: &AppState<D>) -> Vec<Tool> {
     app.0
         .catalog
         .0
@@ -114,7 +114,7 @@ fn tool_error(e: &ApiError) -> CallToolResult {
     )])
 }
 
-impl<D: ServerDomain> ServerHandler for KitMcp<D> {
+impl<D: ServerApp> ServerHandler for KitMcp<D> {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(
             ServerCapabilities::builder()
@@ -231,7 +231,7 @@ impl<D: ServerDomain> ServerHandler for KitMcp<D> {
 }
 
 /// Build the MCP service to mount at `/mcp`.
-pub fn service<D: ServerDomain>(app: AppState<D>) -> StreamableHttpService<KitMcp<D>, LocalSessionManager> {
+pub fn service<D: ServerApp>(app: AppState<D>) -> StreamableHttpService<KitMcp<D>, LocalSessionManager> {
     StreamableHttpService::new(
         move || Ok(KitMcp { app: app.clone() }),
         LocalSessionManager::default().into(),

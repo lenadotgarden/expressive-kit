@@ -1,0 +1,49 @@
+[package]
+name = "counter-server"
+description = "Server binary of the counter example: kit-server with the counter domain."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+name = "counter_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "counter-server"
+path = "src/main.rs"
+
+[features]
+default = []
+# Serve `web/dist` compiled into the binary (single-file deploy).
+embed-web = ["dep:rust-embed", "kit-server/embed-web"]
+
+[dependencies]
+counter-domain = { path = "../counter-domain", features = ["schemars", "openapi"] }
+kit-server = { workspace = true }
+anyhow = { workspace = true }
+kit-oplog = { workspace = true }
+tokio = { workspace = true }
+serde_json = { workspace = true }
+rust-embed = { workspace = true, optional = true }
+
+[dev-dependencies]
+rusqlite = { workspace = true, features = ["bundled"] }
+axum = { workspace = true }
+http-body-util = "0.1"
+tower = { workspace = true, features = ["util"] }
+kit-hlc = { workspace = true }
+kit-oplog = { workspace = true }
+kit-registry = { workspace = true }
+kit-store = { workspace = true }
+serde = { workspace = true }
+futures = { workspace = true }
+p256 = { version = "0.14", features = ["ecdsa"] }
+base64ct = { version = "1", features = ["alloc"] }

@@ -3,7 +3,7 @@
 //! The generic backend of a kit app: REST (registry driven) with OpenAPI 3.1, MCP over streamable
 //! HTTP, bearer-token auth with scopes, op-log sync endpoints with SSE, pairing links, Web Push, nightly
 //! verified backups and the static web app. All behaviour comes from the app's command registry
-//! ([`kit_registry`]) and its [`ServerDomain`]; this crate only moves bytes.
+//! ([`kit_registry`]) and its [`ServerApp`]; this crate only moves bytes.
 //!
 //! The security guards of Lilac's audit are built in: Host allow-list, Origin check on `/mcp`, body limits,
 //! failed-auth limiter per client address, per-token rate limit, SSE stream caps, request body timeout,
@@ -35,7 +35,7 @@ pub mod rest;
 pub mod serve;
 pub mod web;
 
-pub use domain::{Alias, LocalNow, McpPrompt, McpResource, Notification, ServerDomain, Verb};
+pub use domain::{Alias, LocalNow, McpPrompt, McpResource, Notification, Payload, ServerApp, Verb};
 
 use app::AppState;
 use auth::AuthInfo;
@@ -108,7 +108,7 @@ fn governor_error(e: GovernorError) -> Response {
 /// Reject requests whose `Host` is not allow-listed (`<PREFIX>_ALLOWED_HOSTS`, DNS rebinding) and,
 /// on the MCP endpoint, requests whose `Origin` is neither this server nor a configured origin
 /// (MCP streamable HTTP transport security: servers MUST validate `Origin`).
-async fn host_origin_guard<D: ServerDomain>(State(app): State<AppState<D>>, req: Request, next: Next) -> Response {
+async fn host_origin_guard<D: ServerApp>(State(app): State<AppState<D>>, req: Request, next: Next) -> Response {
     let cfg = &app.0.config;
     let host = req
         .headers()
@@ -258,12 +258,12 @@ fn cors_layer(origins: &[String]) -> Option<CorsLayer> {
 }
 
 /// Build the complete router (REST, MCP, docs, static web) for an [`AppState<D>`].
-pub fn build_router<D: ServerDomain>(app: AppState<D>) -> Router {
+pub fn build_router<D: ServerApp>(app: AppState<D>) -> Router {
     build_router_with(app, None)
 }
 
 /// [`build_router`] with the app's compiled-in web files (see [`web::Assets::from_rust_embed`]).
-pub fn build_router_with<D: ServerDomain>(app: AppState<D>, embedded: Option<web::EmbeddedGet>) -> Router {
+pub fn build_router_with<D: ServerApp>(app: AppState<D>, embedded: Option<web::EmbeddedGet>) -> Router {
     let cfg = app.0.config.clone();
     let spec = Arc::new(openapi::build::<D>(&app.0.catalog));
 
@@ -370,7 +370,7 @@ pub fn build_router_with<D: ServerDomain>(app: AppState<D>, embedded: Option<web
 pub const IDEMPOTENCY_MAX_ROWS: usize = 50_000;
 
 /// Poll the database for ops written by another process (CLI import, restore tooling).
-pub fn spawn_reconciler<D: ServerDomain>(app: AppState<D>) -> tokio::task::JoinHandle<()> {
+pub fn spawn_reconciler<D: ServerApp>(app: AppState<D>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut shutdown = app.shutdown_signal();
         let mut ticks = 0_u64;

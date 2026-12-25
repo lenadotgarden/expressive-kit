@@ -8,13 +8,13 @@
 
 use crate::auth::AuthInfo;
 use crate::config::Config;
-use crate::domain::ServerDomain;
+use crate::domain::{Payload, ServerApp};
 use crate::error::{ApiError, ApiResult};
 use crate::guard::{AuthGuard, StreamLimits};
 use kit_hlc::Id;
 use kit_oplog::limits::{check_op, check_raw_envelope};
 use kit_oplog::{Applied, CoreError, Domain, Op, OpClass, OpLog, Origin};
-use kit_registry::{Catalog, CtxEnv, ExecOpts, Registry, Scope};
+use kit_registry::{Catalog, CommandSet, CtxEnv, ExecOpts, Registry, Scope};
 use kit_store::tokens::hash_token;
 use kit_store::{IdempotencyEntry, Store};
 use serde::{Deserialize, Serialize};
@@ -93,20 +93,20 @@ pub struct IngestReport {
 }
 
 /// Shared state; clone freely.
-pub struct AppState<D: ServerDomain>(pub Arc<Inner<D>>);
+pub struct AppState<D: ServerApp>(pub Arc<Inner<D>>);
 
-impl<D: ServerDomain> Clone for AppState<D> {
+impl<D: ServerApp> Clone for AppState<D> {
     fn clone(&self) -> Self {
         AppState(self.0.clone())
     }
 }
 
 /// Everything behind [`AppState`].
-pub struct Inner<D: ServerDomain> {
+pub struct Inner<D: ServerApp> {
     /// Configuration.
     pub config: Config,
     store: Store,
-    log: RwLock<OpLog<D>>,
+    log: RwLock<OpLog<D::Domain>>,
     gate: Mutex<()>,
     applied: AtomicI64,
     cursor_tx: watch::Sender<i64>,
@@ -151,9 +151,9 @@ pub fn request_hash(name: &str, input: &Value) -> String {
     hash_token(&s)
 }
 
-type DOp<D> = Op<<D as Domain>::Payload>;
+type DOp<D> = Op<Payload<D>>;
 
-impl<D: ServerDomain> AppState<D> {
+impl<D: ServerApp> AppState<D> {
     /// Open the database in `config.data_dir`, fold all ops and create the bootstrap token if configured.
     pub fn open(config: Config, clock: Clock) -> anyhow::Result<Self> {
         Self::open_with(config, clock, Arc::new(new_id))
@@ -186,10 +186,10 @@ impl<D: ServerDomain> AppState<D> {
             }
         }
         let t0 = std::time::Instant::now();
-        let mut log = OpLog::<D>::new();
+        let mut log = OpLog::<D::Domain>::new();
         let mut last = 0_i64;
         let mut chain_error: Option<String> = None;
-        store.for_each_op::<D::Payload>(|so| {
+        store.for_each_op::<Payload<D>>(|so| {
             last = so.seq;
             match log.apply(so.op, Origin::Replica) {
                 Ok(_) => {}
@@ -248,7 +248,7 @@ impl<D: ServerDomain> AppState<D> {
             streams: StreamLimits::new(MAX_STREAMS, MAX_STREAMS_PER_TOKEN),
             push_log: Mutex::new(VecDeque::new()),
             vapid,
-            catalog: Catalog::build::<D>(),
+            catalog: Catalog::build::<D::Domain>(),
             fold_ms,
         })))
     }
@@ -294,7 +294,7 @@ impl<D: ServerDomain> AppState<D> {
     }
 
     /// Run `f` against the in-memory op log (read lock).
-    pub fn with_log<T>(&self, f: impl FnOnce(&OpLog<D>) -> T) -> T {
+    pub fn with_log<T>(&self, f: impl FnOnce(&OpLog<D::Domain>) -> T) -> T {
         f(&self.0.read_log())
     }
 
@@ -369,17 +369,17 @@ impl<D: ServerDomain> AppState<D> {
     }
 }
 
-impl<D: ServerDomain> Inner<D> {
+impl<D: ServerApp> Inner<D> {
     /// The store.
     pub fn store(&self) -> &Store {
         &self.store
     }
 
-    fn read_log(&self) -> std::sync::RwLockReadGuard<'_, OpLog<D>> {
+    fn read_log(&self) -> std::sync::RwLockReadGuard<'_, OpLog<D::Domain>> {
         self.log.read().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn write_log(&self) -> std::sync::RwLockWriteGuard<'_, OpLog<D>> {
+    fn write_log(&self) -> std::sync::RwLockWriteGuard<'_, OpLog<D::Domain>> {
         self.log.write().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -399,7 +399,7 @@ impl<D: ServerDomain> Inner<D> {
     }
 
     /// Run `f` against the in-memory log.
-    pub fn with_log<T>(&self, f: impl FnOnce(&OpLog<D>) -> T) -> T {
+    pub fn with_log<T>(&self, f: impl FnOnce(&OpLog<D::Domain>) -> T) -> T {
         f(&self.read_log())
     }
 
@@ -426,7 +426,7 @@ impl<D: ServerDomain> Inner<D> {
         let mut folded = 0;
         loop {
             let after = self.applied.load(Ordering::SeqCst);
-            let batch = self.store.ops_after::<D::Payload>(after, 2000)?;
+            let batch = self.store.ops_after::<Payload<D>>(after, 2000)?;
             let Some(last) = batch.last().map(|o| o.seq) else {
                 break;
             };
@@ -467,7 +467,7 @@ impl<D: ServerDomain> Inner<D> {
         let mut head = self.read_log().chain_head().clone();
         ops.into_iter()
             .map(|op| {
-                if D::class(&op.kind) == OpClass::Sealed && op.seal.is_none() {
+                if <D::Domain as Domain>::class(&op.kind) == OpClass::Sealed && op.seal.is_none() {
                     let sealed = head.seal(op);
                     head.advance(&sealed);
                     sealed
@@ -488,8 +488,8 @@ impl<D: ServerDomain> Inner<D> {
         confirmed: bool,
     ) -> ApiResult<Executed> {
         let def =
-            Registry::<D>::get(name).ok_or_else(|| CoreError::UnknownCommand(name.to_owned()))?;
-        Registry::<D>::check(
+            Registry::<D::Domain>::get(name).ok_or_else(|| CoreError::UnknownCommand(name.to_owned()))?;
+        Registry::<D::Domain>::check(
             def,
             auth.scope,
             ExecOpts {
@@ -499,8 +499,8 @@ impl<D: ServerDomain> Inner<D> {
         )?;
         if !def.is_mutation() {
             let log = self.read_log();
-            let ctx = D::ctx_from_env(&log, self.env(self.now()));
-            let out = Registry::<D>::dispatch(&log, &ctx, name, input)?;
+            let ctx = <D::Domain as CommandSet>::ctx_from_env(&log, self.env(self.now()));
+            let out = Registry::<D::Domain>::dispatch(&log, &ctx, name, input)?;
             return Ok(Executed {
                 output: out.output,
                 ops_applied: vec![],
@@ -527,8 +527,8 @@ impl<D: ServerDomain> Inner<D> {
         }
         let outcome = {
             let log = self.read_log();
-            let ctx = D::ctx_from_env(&log, self.env(now));
-            Registry::<D>::dispatch(&log, &ctx, name, input)?
+            let ctx = <D::Domain as CommandSet>::ctx_from_env(&log, self.env(now));
+            Registry::<D::Domain>::dispatch(&log, &ctx, name, input)?
         };
         let ops = self.seal_batch(outcome.ops);
         let ids: Vec<String> = ops.iter().map(|o| o.id.to_string()).collect();
@@ -648,7 +648,7 @@ impl<D: ServerDomain> Inner<D> {
                     reject(sid, code, reason);
                     continue;
                 }
-                if D::class(&op.kind) == OpClass::Sealed || op.seal.is_some() {
+                if <D::Domain as Domain>::class(&op.kind) == OpClass::Sealed || op.seal.is_some() {
                     reject(
                         sid,
                         "sealed_forbidden",
@@ -669,7 +669,7 @@ impl<D: ServerDomain> Inner<D> {
                         "an op with this id exists with different content".into(),
                     ),
                     None => {
-                        if let Err(e) = D::validate(&log, &op, Origin::Client) {
+                        if let Err(e) = <D::Domain as Domain>::validate(&log, &op, Origin::Client) {
                             reject(sid, e.code(), e.to_string());
                             continue;
                         }

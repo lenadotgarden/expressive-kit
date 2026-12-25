@@ -5,7 +5,7 @@
 //! generated here from the registry's JSON Schemas, so the document can never
 //! drift from the code that serves it.
 
-use crate::domain::ServerDomain;
+use crate::domain::ServerApp;
 use crate::api;
 use crate::app::{Executed, IngestReport, Rejected};
 use crate::domain::{Alias, Verb};
@@ -257,7 +257,7 @@ fn resource_tag(path: &str) -> String {
 }
 
 /// Build the complete OpenAPI document.
-pub fn build<D: ServerDomain>(catalog: &Catalog) -> Value {
+pub fn build<D: ServerApp>(catalog: &Catalog) -> Value {
     let mut doc = serde_json::to_value(ApiDoc::openapi()).unwrap_or(Value::Null);
     doc["openapi"] = json!("3.1.0");
     doc["info"] = json!({
@@ -387,7 +387,7 @@ fn add_alias(
 }
 
 /// Pretty JSON text of the document (what `docs/openapi.json` contains).
-pub fn pretty<D: ServerDomain>(catalog: &Catalog) -> String {
+pub fn pretty<D: ServerApp>(catalog: &Catalog) -> String {
     let mut s = serde_json::to_string_pretty(&build::<D>(catalog)).unwrap_or_default();
     s.push('\n');
     s

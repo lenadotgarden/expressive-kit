@@ -1,7 +1,7 @@
 //! Fixed (non registry) endpoints: meta, sync, tokens, backup, export/import.
 //! Registry-driven endpoints live in `rest.rs`.
 
-use crate::domain::ServerDomain;
+use crate::domain::{Payload, ServerApp};
 use crate::app::{AppState, IngestReport, Rejected};
 use crate::auth::AuthInfo;
 use crate::backup::{self, BackupInfo};
@@ -255,7 +255,7 @@ fn token_info(t: kit_store::TokenRecord) -> TokenInfo {
 /// Liveness: the database answers.
 #[utoipa::path(get, path = "/healthz", tag = "meta",
     responses((status = 200, description = "Service is up", body = Health)))]
-pub async fn healthz<D: ServerDomain>(State(app): State<AppState<D>>) -> Response {
+pub async fn healthz<D: ServerApp>(State(app): State<AppState<D>>) -> Response {
     let r = app.blocking(|i| Ok(i.store().cursor()?)).await;
     match r {
         Ok(_) => Json(json!({"status": "ok"})).into_response(),
@@ -271,7 +271,7 @@ pub async fn healthz<D: ServerDomain>(State(app): State<AppState<D>>) -> Respons
 #[utoipa::path(get, path = "/api/v1/meta", tag = "meta", security(("bearer" = [])),
     responses((status = 200, body = Meta),
               (status = 401, body = Problem, content_type = "application/problem+json")))]
-pub async fn meta<D: ServerDomain>(State(app): State<AppState<D>>) -> ApiResult<Json<Meta>> {
+pub async fn meta<D: ServerApp>(State(app): State<AppState<D>>) -> ApiResult<Json<Meta>> {
     let device = app.device().to_string();
     let tz = app.0.config.timezone.clone();
     let https = app
@@ -304,7 +304,7 @@ pub async fn meta<D: ServerDomain>(State(app): State<AppState<D>>) -> ApiResult<
     responses((status = 200, body = PushResponse),
               (status = 403, body = Problem, content_type = "application/problem+json"),
               (status = 413, body = Problem, content_type = "application/problem+json")))]
-pub async fn sync_push<D: ServerDomain>(
+pub async fn sync_push<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
     body: Bytes,
@@ -344,7 +344,7 @@ pub async fn sync_push<D: ServerDomain>(
            ("limit" = Option<usize>, Query, description = "Page size, default 500, max 2000")),
     responses((status = 200, body = PullResponse),
               (status = 401, body = Problem, content_type = "application/problem+json")))]
-pub async fn sync_pull<D: ServerDomain>(
+pub async fn sync_pull<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
     Query(q): Query<PullQuery>,
@@ -353,7 +353,7 @@ pub async fn sync_pull<D: ServerDomain>(
     let limit = q.limit.unwrap_or(PULL_DEFAULT).clamp(1, PULL_MAX);
     let after = q.after.max(0);
     app.blocking(move |i| {
-        let mut rows = i.store().ops_after::<D::Payload>(after, limit + 1)?;
+        let mut rows = i.store().ops_after::<Payload<D>>(after, limit + 1)?;
         let has_more = rows.len() > limit;
         rows.truncate(limit);
         let next_cursor = rows.last().map_or(after, |r| r.seq);
@@ -376,7 +376,7 @@ pub async fn sync_pull<D: ServerDomain>(
 #[utoipa::path(get, path = "/api/v1/sync/events", tag = "sync", security(("bearer" = [])),
     responses((status = 200, description = "text/event-stream; first event carries the current cursor, a comment line is sent every 15 s",
                content_type = "text/event-stream", body = String)))]
-pub async fn sync_events<D: ServerDomain>(
+pub async fn sync_events<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
 ) -> ApiResult<Sse<impl futures::Stream<Item = Result<Event, Infallible>>>> {
@@ -435,7 +435,7 @@ pub async fn sync_events<D: ServerDomain>(
 /// How often an idle stream re-checks that its token still exists and is not revoked.
 const STREAM_RECHECK: Duration = Duration::from_secs(30);
 
-async fn token_alive<D: ServerDomain>(app: &AppState<D>, token_id: i64) -> bool {
+async fn token_alive<D: ServerApp>(app: &AppState<D>, token_id: i64) -> bool {
     // a transient store error must not drop healthy streams
     app.blocking(move |i| Ok(i.store().token_active(token_id)?))
         .await
@@ -448,7 +448,7 @@ async fn token_alive<D: ServerDomain>(app: &AppState<D>, token_id: i64) -> bool 
 #[utoipa::path(get, path = "/api/v1/tokens", tag = "admin", security(("bearer" = [])),
     responses((status = 200, body = Vec<TokenInfo>),
               (status = 403, body = Problem, content_type = "application/problem+json")))]
-pub async fn tokens_list<D: ServerDomain>(
+pub async fn tokens_list<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
 ) -> ApiResult<Json<Vec<TokenInfo>>> {
@@ -470,7 +470,7 @@ pub async fn tokens_list<D: ServerDomain>(
     request_body = TokenCreate,
     responses((status = 201, body = TokenCreated),
               (status = 403, body = Problem, content_type = "application/problem+json")))]
-pub async fn tokens_create<D: ServerDomain>(
+pub async fn tokens_create<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
     body: Bytes,
@@ -517,7 +517,7 @@ pub const PAIR_TTL_ADMIN_MAX_S: u32 = 86_400;
     responses((status = 201, body = PairCreated),
               (status = 403, body = Problem, content_type = "application/problem+json"),
               (status = 429, body = Problem, content_type = "application/problem+json")))]
-pub async fn pair_create<D: ServerDomain>(
+pub async fn pair_create<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
     body: Bytes,
@@ -578,7 +578,7 @@ pub async fn pair_create<D: ServerDomain>(
     responses((status = 200, body = PairClaimed),
               (status = 401, body = Problem, content_type = "application/problem+json"),
               (status = 429, body = Problem, content_type = "application/problem+json")))]
-pub async fn pair_claim<D: ServerDomain>(
+pub async fn pair_claim<D: ServerApp>(
     State(app): State<AppState<D>>,
     req: axum::extract::Request,
 ) -> ApiResult<Json<PairClaimed>> {
@@ -661,7 +661,7 @@ pub async fn pair_claim<D: ServerDomain>(
     params(("id" = i64, Path, description = "Token id")),
     responses((status = 200, description = "Revoked"),
               (status = 404, body = Problem, content_type = "application/problem+json")))]
-pub async fn tokens_revoke<D: ServerDomain>(
+pub async fn tokens_revoke<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
     Path(id): Path<i64>,
@@ -684,7 +684,7 @@ pub async fn tokens_revoke<D: ServerDomain>(
 #[utoipa::path(post, path = "/api/v1/admin/backup", tag = "admin", security(("bearer" = [])),
     responses((status = 200, body = BackupInfo),
               (status = 403, body = Problem, content_type = "application/problem+json")))]
-pub async fn admin_backup<D: ServerDomain>(
+pub async fn admin_backup<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
 ) -> ApiResult<Json<BackupInfo>> {
@@ -696,7 +696,7 @@ pub async fn admin_backup<D: ServerDomain>(
 #[utoipa::path(get, path = "/api/v1/export", tag = "admin", security(("bearer" = [])),
     responses((status = 200, body = ExportDoc),
               (status = 403, body = Problem, content_type = "application/problem+json")))]
-pub async fn export<D: ServerDomain>(
+pub async fn export<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
 ) -> ApiResult<Json<Value>> {
@@ -708,12 +708,12 @@ pub async fn export<D: ServerDomain>(
 }
 
 /// Build the export document from a store.
-pub fn export_doc<D: ServerDomain>(
+pub fn export_doc<D: ServerApp>(
     store: &kit_store::Store,
     device: &str,
     now: i64,
 ) -> ApiResult<Value> {
-    let all = store.all_ops::<D::Payload>()?;
+    let all = store.all_ops::<Payload<D>>()?;
     let cursor = all.last().map_or(0, |o| o.seq);
     let ops: Vec<Value> = all
         .iter()
@@ -735,7 +735,7 @@ pub fn export_doc<D: ServerDomain>(
     request_body = ImportDoc,
     responses((status = 200, description = "Import report", body = IngestReport),
               (status = 403, body = Problem, content_type = "application/problem+json")))]
-pub async fn import<D: ServerDomain>(
+pub async fn import<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
     body: Bytes,
@@ -782,13 +782,13 @@ pub struct ChainStatus {
     responses((status = 200, body = ChainStatus),
               (status = 401, body = Problem, content_type = "application/problem+json")))]
 /// Re-verify the sealed hash chain of the database from scratch (read scope).
-pub async fn chain<D: ServerDomain>(
+pub async fn chain<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
 ) -> ApiResult<Json<ChainStatus>> {
     auth.require(Scope::Read)?;
     app.blocking(|i| {
-        let r = i.store().verify_chain::<D::Payload>();
+        let r = i.store().verify_chain::<Payload<D>>();
         Ok(Json(match r {
             Ok(r) => ChainStatus { ok: true, len: r.len, head: r.head.hash, error: None },
             Err(e) => ChainStatus {

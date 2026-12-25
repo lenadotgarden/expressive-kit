@@ -4,7 +4,7 @@
 use crate::api::Problem;
 use crate::app::AppState;
 use crate::auth::AuthInfo;
-use crate::domain::{Notification, ServerDomain};
+use crate::domain::{Notification, ServerApp};
 use crate::error::{ApiError, ApiResult};
 use crate::push::{self, Delivery};
 use axum::Json;
@@ -118,7 +118,7 @@ fn device(s: &PushSubscription) -> PushDevice {
     }
 }
 
-fn enabled<D: ServerDomain>(app: &AppState<D>) -> ApiResult<()> {
+fn enabled<D: ServerApp>(app: &AppState<D>) -> ApiResult<()> {
     if app.0.vapid.is_some() {
         Ok(())
     } else {
@@ -133,11 +133,11 @@ fn enabled<D: ServerDomain>(app: &AppState<D>) -> ApiResult<()> {
     }
 }
 
-fn check_prefs<D: ServerDomain>(prefs: &Value) -> ApiResult<Value> {
+fn check_prefs<D: ServerApp>(prefs: &Value) -> ApiResult<Value> {
     D::validate_push_prefs(prefs).map_err(|m| ApiError::bad_request("invalid_value", m))
 }
 
-async fn owned<D: ServerDomain>(
+async fn owned<D: ServerApp>(
     app: &AppState<D>,
     auth: &AuthInfo,
     endpoint: String,
@@ -156,7 +156,7 @@ async fn owned<D: ServerDomain>(
     responses((status = 200, body = PushConfig),
               (status = 403, body = Problem, content_type = "application/problem+json")))]
 /// Whether push is available and the VAPID public key.
-pub async fn config<D: ServerDomain>(
+pub async fn config<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
 ) -> ApiResult<Json<PushConfig>> {
@@ -173,7 +173,7 @@ pub async fn config<D: ServerDomain>(
               (status = 400, body = Problem, content_type = "application/problem+json"),
               (status = 503, body = Problem, content_type = "application/problem+json")))]
 /// Register or update this device.
-pub async fn subscribe<D: ServerDomain>(
+pub async fn subscribe<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
     Json(req): Json<PushSubscribe>,
@@ -235,7 +235,7 @@ pub async fn subscribe<D: ServerDomain>(
     responses((status = 200, body = PushDevice),
               (status = 404, body = Problem, content_type = "application/problem+json")))]
 /// Read this device's registration.
-pub async fn subscription<D: ServerDomain>(
+pub async fn subscription<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
     Query(q): Query<EndpointQuery>,
@@ -249,7 +249,7 @@ pub async fn subscription<D: ServerDomain>(
     responses((status = 200, description = "Removed"),
               (status = 404, body = Problem, content_type = "application/problem+json")))]
 /// Forget this device.
-pub async fn unsubscribe<D: ServerDomain>(
+pub async fn unsubscribe<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
     Json(req): Json<PushEndpoint>,
@@ -268,7 +268,7 @@ pub async fn unsubscribe<D: ServerDomain>(
               (status = 400, body = Problem, content_type = "application/problem+json"),
               (status = 404, body = Problem, content_type = "application/problem+json")))]
 /// Change this device's preferences.
-pub async fn set_prefs<D: ServerDomain>(
+pub async fn set_prefs<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
     Json(req): Json<PushPrefsSet>,
@@ -288,7 +288,7 @@ pub async fn set_prefs<D: ServerDomain>(
     responses((status = 200, body = PushTested),
               (status = 404, body = Problem, content_type = "application/problem+json")))]
 /// Send a test notification to this device now.
-pub async fn test<D: ServerDomain>(
+pub async fn test<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
     Json(req): Json<PushEndpoint>,
@@ -311,7 +311,7 @@ pub async fn test<D: ServerDomain>(
     responses((status = 200, body = NotificationsDue),
               (status = 400, body = Problem, content_type = "application/problem+json")))]
 /// Notifications whose time has come, composed for a poller without a browser.
-pub async fn due<D: ServerDomain>(
+pub async fn due<D: ServerApp>(
     State(app): State<AppState<D>>,
     axum::Extension(auth): axum::Extension<AuthInfo>,
     Query(q): Query<DueQuery>,

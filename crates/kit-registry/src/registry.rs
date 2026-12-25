@@ -238,10 +238,10 @@ pub fn run<D: Domain, C, I: DeserializeOwned, O: Serialize>(
 /// ```
 #[macro_export]
 macro_rules! commands {
-    ($vis:vis static $table:ident : [$dom:ty, $ctx:ty] = {
+    ($(#[$m:meta])* $vis:vis static $table:ident : [$dom:ty, $ctx:ty] = {
         $($name:ident, $scope:ident, $in:ty, $out:ty, $handler:path, $doc:literal, $example:literal, $idem:ident, $confirm:literal;)*
     }) => {
-        /// Every registered command, in documentation order.
+        $(#[$m])*
         $vis static $table: &[$crate::CommandDef<$dom, $ctx>] = &[$($crate::CommandDef::new(
             stringify!($name),
             $crate::Scope::$scope,

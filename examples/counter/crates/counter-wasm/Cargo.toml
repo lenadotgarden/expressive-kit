@@ -1,0 +1,21 @@
+[package]
+name = "counter-wasm"
+description = "wasm-bindgen engine of the counter example: three lines thanks to kit-wasm-bindings."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+counter-domain = { path = "../counter-domain" }
+kit-wasm-bindings = { workspace = true }
+wasm-bindgen = { workspace = true }

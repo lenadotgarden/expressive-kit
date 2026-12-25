@@ -5,7 +5,7 @@ use crate::api::{PAIR_TTL_ADMIN_MAX_S, export_doc};
 use crate::app::{AppState, system_clock};
 use crate::backup;
 use crate::config::{Config, from_matches, options_as_args};
-use crate::domain::ServerDomain;
+use crate::domain::{Payload, ServerApp};
 use anyhow::{Context, Result, bail};
 use clap::{Arg, ArgAction, Command};
 use kit_registry::Scope;
@@ -27,7 +27,7 @@ pub fn parse_scope(s: &str) -> Result<Scope> {
 }
 
 /// `token create`: prints the secret on stdout (once), details on stderr.
-pub fn token_create<D: ServerDomain>(cfg: &Config, name: &str, scope: Scope) -> Result<()> {
+pub fn token_create<D: ServerApp>(cfg: &Config, name: &str, scope: Scope) -> Result<()> {
     anyhow::ensure!(
         !name.trim().is_empty() && name.chars().count() <= 80,
         "name must be 1-80 characters"
@@ -46,7 +46,7 @@ pub fn token_create<D: ServerDomain>(cfg: &Config, name: &str, scope: Scope) -> 
 }
 
 /// `token list`.
-pub fn token_list<D: ServerDomain>(cfg: &Config) -> Result<()> {
+pub fn token_list<D: ServerApp>(cfg: &Config) -> Result<()> {
     let store = Store::open(cfg.db_path_for(D::NAME))?;
     println!(
         "{:<4} {:<20} {:<6} {:<21} {:<21} STATUS",
@@ -68,7 +68,7 @@ pub fn token_list<D: ServerDomain>(cfg: &Config) -> Result<()> {
 }
 
 /// `token revoke <id>`.
-pub fn token_revoke<D: ServerDomain>(cfg: &Config, id: i64) -> Result<()> {
+pub fn token_revoke<D: ServerApp>(cfg: &Config, id: i64) -> Result<()> {
     let store = Store::open(cfg.db_path_for(D::NAME))?;
     if store.revoke_token(id, system_clock()())? {
         eprintln!("token #{id} revoked");
@@ -80,7 +80,7 @@ pub fn token_revoke<D: ServerDomain>(cfg: &Config, id: i64) -> Result<()> {
 
 /// `pair`: create a one-time pairing code straight in the database (no token needed, the
 /// operator owns the data directory). Prints the link on stdout.
-pub fn pair<D: ServerDomain>(cfg: &Config, ttl_seconds: u32, origin: Option<&str>) -> Result<()> {
+pub fn pair<D: ServerApp>(cfg: &Config, ttl_seconds: u32, origin: Option<&str>) -> Result<()> {
     anyhow::ensure!(
         (1..=PAIR_TTL_ADMIN_MAX_S).contains(&ttl_seconds),
         "ttl must be between 1 and {PAIR_TTL_ADMIN_MAX_S} seconds"
@@ -99,7 +99,7 @@ pub fn pair<D: ServerDomain>(cfg: &Config, ttl_seconds: u32, origin: Option<&str
 }
 
 /// `backup [--out file]`: a verified copy (integrity check) and rotation.
-pub fn backup_now<D: ServerDomain>(cfg: &Config, out: Option<&Path>) -> Result<()> {
+pub fn backup_now<D: ServerApp>(cfg: &Config, out: Option<&Path>) -> Result<()> {
     let store = Store::open(cfg.db_path_for(D::NAME))?;
     let now = system_clock()();
     if let Some(p) = out {
@@ -122,7 +122,7 @@ pub fn backup_now<D: ServerDomain>(cfg: &Config, out: Option<&Path>) -> Result<(
 }
 
 /// `restore <file> [--force]`: replace the database with a verified backup. The server must be stopped.
-pub fn restore<D: ServerDomain>(cfg: &Config, file: &Path, force: bool) -> Result<()> {
+pub fn restore<D: ServerApp>(cfg: &Config, file: &Path, force: bool) -> Result<()> {
     anyhow::ensure!(file.is_file(), "{} is not a file", file.display());
     std::fs::create_dir_all(&cfg.data_dir)?;
     let db = cfg.db_path_for(D::NAME);
@@ -136,7 +136,7 @@ pub fn restore<D: ServerDomain>(cfg: &Config, file: &Path, force: bool) -> Resul
         let n = s.op_count()?;
         s.quick_check()?;
         let chain = s
-            .verify_chain::<D::Payload>()
+            .verify_chain::<Payload<D>>()
             .context("the sealed chain of the backup does not verify")?;
         eprintln!("sealed chain of the backup: {} links verified", chain.len);
         s.optimize()?;
@@ -168,7 +168,7 @@ pub fn restore<D: ServerDomain>(cfg: &Config, file: &Path, force: bool) -> Resul
 }
 
 /// `export [--out file]`.
-pub fn export<D: ServerDomain>(cfg: &Config, out: Option<&Path>) -> Result<()> {
+pub fn export<D: ServerApp>(cfg: &Config, out: Option<&Path>) -> Result<()> {
     let store = Store::open(cfg.db_path_for(D::NAME))?;
     let device = store.meta_get("device_id")?.unwrap_or_default();
     let doc = export_doc::<D>(&store, &device, system_clock()()).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -181,7 +181,7 @@ pub fn export<D: ServerDomain>(cfg: &Config, out: Option<&Path>) -> Result<()> {
 }
 
 /// `import <file>`: ingest an export document (known ops are skipped).
-pub async fn import<D: ServerDomain>(cfg: &Config, file: &Path) -> Result<()> {
+pub async fn import<D: ServerApp>(cfg: &Config, file: &Path) -> Result<()> {
     let text =
         std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let doc: serde_json::Value = serde_json::from_str(&text)?;
@@ -221,11 +221,11 @@ pub async fn import<D: ServerDomain>(cfg: &Config, file: &Path) -> Result<()> {
 }
 
 /// `verify`: re-verify the database (integrity check and the sealed hash chain). Exit code 1 on failure.
-pub fn verify<D: ServerDomain>(cfg: &Config) -> Result<()> {
+pub fn verify<D: ServerApp>(cfg: &Config) -> Result<()> {
     let store = Store::open(cfg.db_path_for(D::NAME))?;
     store.quick_check()?;
     let r = store
-        .verify_chain::<D::Payload>()
+        .verify_chain::<Payload<D>>()
         .context("sealed chain verification failed")?;
     println!(
         "ok: {} ops, {} sealed links, head {}",
@@ -304,7 +304,7 @@ async fn shutdown_signal() {
 /// Run the server until SIGINT/SIGTERM: router, reconciler, nightly backup, push scheduler, graceful
 /// shutdown (idle keep-alive connections closed, running ones drained for 10 s, WAL checkpointed).
 /// `embedded` is the app's compiled-in web files (`Assets::from_rust_embed`), if any.
-pub async fn serve<D: ServerDomain>(cfg: Config, embedded: Option<crate::web::EmbeddedGet>) -> Result<()> {
+pub async fn serve<D: ServerApp>(cfg: Config, embedded: Option<crate::web::EmbeddedGet>) -> Result<()> {
     let app = AppState::<D>::open(cfg.clone(), system_clock())?;
     let router = crate::build_router_with(app.clone(), embedded);
     let listener = tokio::net::TcpListener::bind(&cfg.listen)
@@ -354,7 +354,7 @@ pub async fn serve<D: ServerDomain>(cfg: Config, embedded: Option<crate::web::Em
 }
 
 /// The `clap` command of an app's server binary.
-pub fn command<D: ServerDomain>() -> Command {
+pub fn command<D: ServerApp>() -> Command {
     let name: &'static str = Box::leak(format!("{}-server", D::NAME).into_boxed_str());
     Command::new(name)
         .version(env!("CARGO_PKG_VERSION"))
@@ -416,12 +416,12 @@ pub fn command<D: ServerDomain>() -> Command {
 
 /// The whole `main` of an app's server binary: parse the command line, run the subcommand.
 /// Call it from `#[tokio::main] async fn main()`.
-pub async fn run<D: ServerDomain>(embedded: Option<crate::web::EmbeddedGet>) -> Result<()> {
+pub async fn run<D: ServerApp>(embedded: Option<crate::web::EmbeddedGet>) -> Result<()> {
     run_from::<D>(embedded, std::env::args_os()).await
 }
 
 /// [`run`] with explicit arguments (tests).
-pub async fn run_from<D: ServerDomain>(
+pub async fn run_from<D: ServerApp>(
     embedded: Option<crate::web::EmbeddedGet>,
     args: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Result<()> {
@@ -456,7 +456,7 @@ pub async fn run_from<D: ServerDomain>(
             import::<D>(&config, a.get_one::<PathBuf>("file").map_or(Path::new(""), PathBuf::as_path)).await
         }
         Some(("openapi", _)) => {
-            print!("{}", crate::openapi::pretty::<D>(&kit_registry::Catalog::build::<D>()));
+            print!("{}", crate::openapi::pretty::<D>(&kit_registry::Catalog::build::<D::Domain>()));
             Ok(())
         }
         Some(("verify", _)) => verify::<D>(&config),

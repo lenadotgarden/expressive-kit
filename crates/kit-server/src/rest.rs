@@ -1,11 +1,11 @@
 //! Registry-driven REST: `POST /api/v1/commands/{name}` plus the app's table of ergonomic aliases
-//! (`ServerDomain::aliases`, for example `GET /counters`, `POST /counters/{id}/incr`).
+//! (`ServerApp::aliases`, for example `GET /counters`, `POST /counters/{id}/incr`).
 //!
 //! Every endpoint here calls [`AppState::execute_with`], so scope checks, confirmation, idempotency and
 //! persistence are identical for REST, MCP and the aliases. A command flagged `needs_confirmation` needs the
 //! header `X-Confirm: true`.
 
-use crate::domain::{Alias, ServerDomain, Verb};
+use crate::domain::{Alias, ServerApp, Verb};
 use crate::api::parse_body;
 use crate::app::{AppState, Executed};
 use kit_registry::CommandMeta;
@@ -95,7 +95,7 @@ pub fn coerce_query(pairs: Vec<(String, String)>, input_schema: &Value) -> Map<S
 }
 
 /// `GET /api/v1/commands`: the registry with schemas.
-pub async fn commands_list<D: ServerDomain>(
+pub async fn commands_list<D: ServerApp>(
     State(app): State<AppState<D>>,
     Extension(auth): Extension<AuthInfo>,
 ) -> ApiResult<Json<Vec<CommandMeta>>> {
@@ -104,7 +104,7 @@ pub async fn commands_list<D: ServerDomain>(
 }
 
 /// `POST /api/v1/commands/{name}`: run a command.
-pub async fn command_post<D: ServerDomain>(
+pub async fn command_post<D: ServerApp>(
     State(app): State<AppState<D>>,
     Extension(auth): Extension<AuthInfo>,
     Path(name): Path<String>,
@@ -118,7 +118,7 @@ pub async fn command_post<D: ServerDomain>(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn alias_call<D: ServerDomain>(
+async fn alias_call<D: ServerApp>(
     app: AppState<D>,
     auth: AuthInfo,
     alias: &'static Alias,
@@ -164,7 +164,7 @@ async fn alias_call<D: ServerDomain>(
     ))
 }
 
-fn alias_route<D: ServerDomain>(alias: &'static Alias) -> MethodRouter<AppState<D>> {
+fn alias_route<D: ServerApp>(alias: &'static Alias) -> MethodRouter<AppState<D>> {
     let h = move |State(app): State<AppState<D>>,
                   Extension(auth): Extension<AuthInfo>,
                   params: RawPathParams,
@@ -183,7 +183,7 @@ fn alias_route<D: ServerDomain>(alias: &'static Alias) -> MethodRouter<AppState<
 }
 
 /// Router (relative to `/api/v1`) with the command endpoints and every alias.
-pub fn router<D: ServerDomain>() -> Router<AppState<D>> {
+pub fn router<D: ServerApp>() -> Router<AppState<D>> {
     let mut by_path: BTreeMap<&'static str, MethodRouter<AppState<D>>> = BTreeMap::new();
     for alias in D::aliases() {
         let r = alias_route::<D>(alias);

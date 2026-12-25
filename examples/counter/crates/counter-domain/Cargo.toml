@@ -1,0 +1,30 @@
+[package]
+name = "counter-domain"
+description = "Toy domain of the expressive-kit example app: named counters, undo by void op, sealed period closes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = []
+schemars = ["dep:schemars", "kit-registry/schemars"]
+openapi = ["dep:utoipa", "kit-registry/openapi"]
+
+[dependencies]
+kit-hlc = { workspace = true }
+kit-oplog = { workspace = true }
+kit-registry = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+schemars = { workspace = true, optional = true }
+utoipa = { workspace = true, optional = true }
+
+[dev-dependencies]
+proptest = "1"

@@ -2,8 +2,8 @@
 //!
 //! * The VAPID key pair lives in `<data-dir>/vapid.key` (base64url, 32 bytes, mode 0600), created on first start.
 //! * A device registers its `PushSubscription` (endpoint + keys) with opaque preferences (JSON, validated by
-//!   `ServerDomain::validate_push_prefs`).
-//! * What to say and when is the domain's business: every scheduler pass calls `ServerDomain::due_notifications`
+//!   `ServerApp::validate_push_prefs`).
+//! * What to say and when is the domain's business: every scheduler pass calls `ServerApp::due_notifications`
 //!   for each device and sends at most one message per device and notification id (`push_sent` marks, claimed
 //!   before sending, released when the delivery fails). The app evaluates its state at send time, so nothing stale
 //!   goes out.
@@ -12,7 +12,7 @@
 //! Delivery follows RFC 8030 (HTTP push), RFC 8291 (`aes128gcm` payload encryption, done by `web-push-native`) and
 //! RFC 8292 (VAPID, the ES256 JWT is built here with `p256`).
 
-use crate::domain::ServerDomain;
+use crate::domain::ServerApp;
 use crate::app::AppState;
 use crate::domain::{LocalNow, Notification};
 use crate::auth::AuthInfo;
@@ -239,7 +239,7 @@ pub fn check_endpoint(endpoint: &str, allow_any: bool) -> ApiResult<()> {
 // ---- state access ---------------------------------------------------------------------------------------
 
 /// Local `(date, minutes since midnight)` of `now_ms` in the server time zone.
-pub fn local_now<D: ServerDomain>(app: &AppState<D>, now_ms: i64) -> LocalNow {
+pub fn local_now<D: ServerApp>(app: &AppState<D>, now_ms: i64) -> LocalNow {
     let tz = app.0.timezone();
     match jiff::Timestamp::from_millisecond(now_ms) {
         Ok(ts) => {
@@ -259,7 +259,7 @@ pub fn local_now<D: ServerDomain>(app: &AppState<D>, now_ms: i64) -> LocalNow {
 }
 
 /// Notifications that are due now for the given preferences (what a poller would show).
-pub fn due_now<D: ServerDomain>(app: &AppState<D>, prefs: &serde_json::Value) -> (LocalNow, Vec<Notification>) {
+pub fn due_now<D: ServerApp>(app: &AppState<D>, prefs: &serde_json::Value) -> (LocalNow, Vec<Notification>) {
     let now = local_now(app, app.now());
     let items = app.with_log(|log| D::due_notifications(log, prefs, &now));
     (now, items)
@@ -268,7 +268,7 @@ pub fn due_now<D: ServerDomain>(app: &AppState<D>, prefs: &serde_json::Value) ->
 // ---- scheduler -------------------------------------------------------------------------------------------
 
 /// Send one notification to one device and book the outcome.
-async fn send_one<D: ServerDomain>(
+async fn send_one<D: ServerApp>(
     app: &AppState<D>,
     sub: &PushSubscription,
     claim: Option<&str>,
@@ -313,7 +313,7 @@ async fn send_one<D: ServerDomain>(
 }
 
 /// One scheduler pass at `now_ms`; returns how many messages the push services accepted.
-pub async fn tick<D: ServerDomain>(app: &AppState<D>, now_ms: i64) -> ApiResult<usize> {
+pub async fn tick<D: ServerApp>(app: &AppState<D>, now_ms: i64) -> ApiResult<usize> {
     let subs = app.blocking(|i| Ok(i.store().push_list()?)).await?;
     if subs.is_empty() || app.0.vapid.is_none() {
         return Ok(0);
@@ -339,7 +339,7 @@ pub async fn tick<D: ServerDomain>(app: &AppState<D>, now_ms: i64) -> ApiResult<
 }
 
 /// The background task: a pass every `push_tick_seconds`, delivery marks of old days purged once a day.
-pub fn spawn_scheduler<D: ServerDomain>(app: AppState<D>) -> tokio::task::JoinHandle<()> {
+pub fn spawn_scheduler<D: ServerApp>(app: AppState<D>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut shutdown = app.shutdown_signal();
         let every = Duration::from_secs(app.0.config.push_tick_seconds.max(1));
@@ -364,7 +364,7 @@ pub fn spawn_scheduler<D: ServerDomain>(app: AppState<D>) -> tokio::task::JoinHa
 }
 
 /// Send the test notification to one device now (`POST /api/v1/push/test`).
-pub async fn send_test<D: ServerDomain>(app: &AppState<D>, sub: &PushSubscription) -> Delivery {
+pub async fn send_test<D: ServerApp>(app: &AppState<D>, sub: &PushSubscription) -> Delivery {
     let msg = Notification {
         id: "test".into(),
         kind: "test".into(),
