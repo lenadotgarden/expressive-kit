@@ -43,6 +43,11 @@ pub struct Seal {
     pub prev_hash: String,
     /// Lower-case hex SHA-256 over the previous hash and the canonical form of this op.
     pub hash: String,
+    /// Optional app defined number of the sealed fact inside its own sequence (an invoice number, a journal
+    /// number). Opaque to the kit; it is covered by the hash. Allocated by the server inside the same transaction
+    /// that stores the op (see `Store::write`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<String>,
 }
 
 /// A typed op payload. Apps usually generate it with [`op_kinds!`](crate::op_kinds).
@@ -105,6 +110,10 @@ pub struct Op<P> {
     pub v: u16,
     /// Hash-chain link; present exactly on sealed ops.
     pub seal: Option<Seal>,
+    /// The entity (account, document, counter...) the op is about, when the app wants it indexed by the store
+    /// (`ops.env_entity`, indexed with the kind). Part of the hash of sealed ops. `None` for ops written by apps
+    /// that do not use it (Lilac), in which case the wire format is unchanged.
+    pub entity_id: Option<Id>,
 }
 
 /// JSON shape of an [`Op`] (wire format, export/import, sync).
@@ -138,6 +147,9 @@ pub struct OpWire {
     /// Hash-chain link of a sealed op.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seal: Option<Seal>,
+    /// Entity the op is about (optional, omitted from the JSON when absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity_id: Option<Id>,
 }
 
 fn default_v() -> u16 {
@@ -159,6 +171,7 @@ impl<P: OpPayload> Op<P> {
             payload: self.kind.to_json(),
             v: self.v,
             seal: self.seal.clone(),
+            entity_id: self.entity_id,
         }
     }
 
@@ -175,6 +188,7 @@ impl<P: OpPayload> Op<P> {
             kind: P::from_parts(&w.kind, w.payload)?,
             v: w.v,
             seal: w.seal,
+            entity_id: w.entity_id,
         })
     }
 }

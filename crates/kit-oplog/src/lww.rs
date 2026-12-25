@@ -64,6 +64,27 @@ impl<K: Ord, T> LwwMap<K, T> {
         }
     }
 
+    /// A copy of the register of `key` (value and stamp), to hand to [`LwwMap::restore`] later: the building
+    /// block of an undo step for a field write.
+    pub fn register(&self, key: &K) -> Option<Lww<T>>
+    where
+        T: Clone,
+    {
+        self.map.get(key).cloned()
+    }
+
+    /// Put the register of `key` back to `prev` (`None` removes it). Inverse of a [`LwwMap::set`].
+    pub fn restore(&mut self, key: K, prev: Option<Lww<T>>) {
+        match prev {
+            Some(r) => {
+                self.map.insert(key, r);
+            }
+            None => {
+                self.map.remove(&key);
+            }
+        }
+    }
+
     /// Current value of `key`.
     pub fn get(&self, key: &K) -> Option<&T> {
         self.map.get(key).map(Lww::get)

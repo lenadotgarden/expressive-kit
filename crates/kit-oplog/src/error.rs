@@ -60,12 +60,53 @@ pub enum CoreError {
     /// A data file or invariant of the app is broken (should never happen; guarded by tests).
     #[error("internal error: {0}")]
     Internal(String),
+    /// An app defined failure with an **open string code** (`period_closed`, `unbalanced_entry`, ...). The
+    /// HTTP status comes from [`Domain::http_status`](crate::Domain::http_status), see [`set_status_mapper`].
+    #[error("{message}")]
+    Coded {
+        /// Stable `snake_case` code, part of the app's API.
+        code: &'static str,
+        /// Human readable explanation.
+        message: String,
+    },
+}
+
+/// Maps an app error code to an HTTP status (`None` = unknown to the app).
+pub type StatusMapper = fn(&str) -> Option<u16>;
+
+static STATUS_MAPPER: std::sync::OnceLock<StatusMapper> = std::sync::OnceLock::new();
+
+/// Register the app's code to status mapping (normally `Domain::http_status`). The server does it once at
+/// startup; the first registration wins for the life of the process.
+pub fn set_status_mapper(f: StatusMapper) {
+    let _ = STATUS_MAPPER.set(f);
+}
+
+/// Status of the kit's own open codes (a domain mapping takes precedence over these).
+pub fn builtin_status(code: &str) -> Option<u16> {
+    Some(match code {
+        "needs_confirmation" | "forbidden_class" | "ip_not_allowed" => 403,
+        "confirmation_not_found" => 404,
+        "confirmation_expired" => 410,
+        "needs_server" | "confirmation_mismatch" | "confirmation_consumed" => 409,
+        _ => return None,
+    })
 }
 
 impl CoreError {
+    /// An error with an app defined code. The code must be a `&'static str` so that it can be listed in a
+    /// command's `errors` and compared in tests.
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self::Coded {
+            code,
+            message: message.into(),
+        }
+    }
+
     /// Stable machine code, `snake_case`.
     pub fn code(&self) -> &'static str {
         match self {
+            Self::Coded { code, .. } => code,
             Self::UnknownCommand(_) => "unknown_command",
             Self::BadInput(_) => "bad_input",
             Self::Invalid { .. } => "invalid_value",
@@ -85,6 +126,11 @@ impl CoreError {
     /// Suggested HTTP status for REST adapters.
     pub fn http_status(&self) -> u16 {
         match self {
+            Self::Coded { code, .. } => STATUS_MAPPER
+                .get()
+                .and_then(|m| m(code))
+                .or_else(|| builtin_status(code))
+                .unwrap_or(422),
             Self::UnknownCommand(_) | Self::NotFound { .. } => 404,
             Self::BadInput(_) | Self::Invalid { .. } | Self::InvalidOp(_) => 422,
             Self::Conflict(_) | Self::OpConflict(_) | Self::ChainBroken(_) => 409,

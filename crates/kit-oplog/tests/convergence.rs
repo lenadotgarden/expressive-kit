@@ -111,6 +111,7 @@ fn op(n: u128, dev: u128, t: u64, kind: Toy) -> Op<Toy> {
         kind,
         v: 1,
         seal: None,
+        entity_id: None,
     }
 }
 
@@ -322,6 +323,7 @@ fn sealed_ops_cannot_be_voided_and_drafts_cannot_carry_a_seal() {
         seq: 1,
         prev_hash: "0".into(),
         hash: "1".into(),
+        number: None,
     });
     assert_eq!(
         OpLog::<ToyDomain>::new()

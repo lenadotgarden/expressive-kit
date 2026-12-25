@@ -73,7 +73,7 @@ fn hex(bytes: &[u8]) -> String {
 /// (but not the seal itself).
 pub fn link_hash<P: OpPayload>(prev_hash: &str, seq: u64, op: &Op<P>) -> String {
     let mut h = Sha256::new();
-    let body = format!(
+    let mut body = format!(
         "{TAG}\n{prev_hash}\n{seq}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         op.id,
         op.device,
@@ -86,6 +86,14 @@ pub fn link_hash<P: OpPayload>(prev_hash: &str, seq: u64, op: &Op<P>) -> String 
         canonical_json(&op.kind.to_json()),
         op.v,
     );
+    // Optional envelope fields join the preimage only when present, so ops without them keep the hashes
+    // they always had (chains written before these fields existed still verify).
+    if let Some(e) = &op.entity_id {
+        let _ = write!(body, "\nentity:{e}");
+    }
+    if let Some(n) = op.seal.as_ref().and_then(|s| s.number.as_deref()) {
+        let _ = write!(body, "\nnumber:{n}");
+    }
     h.update(body.as_bytes());
     hex(&h.finalize())
 }
@@ -155,19 +163,28 @@ impl ChainHead {
 
     /// Mint the next link for an op that has no seal yet. Server only; the caller persists the
     /// returned op and advances the head with [`ChainHead::advance`].
-    pub fn seal<P: OpPayload>(&self, mut op: Op<P>) -> Op<P> {
+    pub fn seal<P: OpPayload>(&self, op: Op<P>) -> Op<P> {
+        self.seal_numbered(op, None)
+    }
+
+    /// [`ChainHead::seal`] with an app defined `number` carried in the seal and covered by the hash.
+    pub fn seal_numbered<P: OpPayload>(&self, mut op: Op<P>, number: Option<String>) -> Op<P> {
         let prev = if self.hash.is_empty() {
             GENESIS_HASH.to_owned()
         } else {
             self.hash.clone()
         };
         let seq = self.seq + 1;
-        let hash = link_hash(&prev, seq, &op);
         op.seal = Some(Seal {
             seq,
-            prev_hash: prev,
-            hash,
+            prev_hash: prev.clone(),
+            hash: String::new(),
+            number,
         });
+        let hash = link_hash(&prev, seq, &op);
+        if let Some(s) = op.seal.as_mut() {
+            s.hash = hash;
+        }
         op
     }
 }
@@ -223,6 +240,7 @@ mod tests {
             },
             v: 1,
             seal: None,
+            entity_id: None,
         }
     }
 

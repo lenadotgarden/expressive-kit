@@ -24,6 +24,24 @@ impl Tombstones {
         self.by_target.entry(target).or_default().insert(void_id);
     }
 
+    /// Forget that `void_id` voids `target` (inverse of [`Tombstones::record`], used by rollbacks).
+    pub fn forget(&mut self, void_id: &Id, target: &Id) {
+        if let Some(set) = self.by_target.get_mut(target) {
+            set.remove(void_id);
+            if set.is_empty() {
+                self.by_target.remove(target);
+            }
+        }
+    }
+
+    /// Every `(void op, target)` pair, for snapshots.
+    pub fn pairs(&self) -> Vec<(Id, Id)> {
+        self.by_target
+            .iter()
+            .flat_map(|(t, vs)| vs.iter().map(move |v| (*v, *t)))
+            .collect()
+    }
+
     /// Whether `target` is currently voided (an effective, not itself voided, void exists).
     pub fn is_voided(&self, target: &Id) -> bool {
         self.voided_depth(target, 0)

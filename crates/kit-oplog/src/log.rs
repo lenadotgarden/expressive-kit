@@ -6,8 +6,20 @@ use crate::limits::check_op_err;
 use crate::op::{Op, OpClass, OpPayload};
 use crate::seal::ChainHead;
 use crate::tombstone::Tombstones;
+use crate::undo::Undo;
 use kit_hlc::{Hlc, Id};
 use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SnapshotHeader {
+    format: u32,
+    chain_seq: u64,
+    chain_hash: String,
+    max_hlc: String,
+    op_count: usize,
+    tombstones: Vec<(Id, Id)>,
+    sealed_ids: Vec<Id>,
+}
 
 /// Result of applying an op.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +46,51 @@ pub struct OpLog<D: Domain> {
     chain: ChainHead,
     max_hlc: Hlc,
     state: D::State,
+    /// Ops folded into a snapshot this log started from (not held in `ops`).
+    base_ops: usize,
+}
+
+enum Step {
+    RemoveOp(Id),
+    ForgetVoid { void: Id, target: Id },
+    RemoveSealed(Id),
+}
+
+/// What [`OpLog::apply_tracked`] changed, so that [`OpLog::rollback`] can take it back out. Create it with
+/// [`OpLog::checkpoint`]. Dropping it keeps the changes (that is the "commit").
+pub struct Checkpoint<D: Domain> {
+    steps: Vec<Step>,
+    state: Undo<D::State>,
+    chain: ChainHead,
+    max_hlc: Hlc,
+    base_ops: usize,
+}
+
+impl<D: Domain> Checkpoint<D> {
+    /// Number of ops applied under this checkpoint.
+    pub fn len(&self) -> usize {
+        self.steps
+            .iter()
+            .filter(|s| matches!(s, Step::RemoveOp(_)))
+            .count()
+    }
+
+    /// Whether nothing was applied.
+    pub fn is_empty(&self) -> bool {
+        self.steps.is_empty()
+    }
+}
+
+impl<D: Domain> std::fmt::Debug for Checkpoint<D> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Checkpoint")
+            .field("ops", &self.len())
+            .field("state_steps", &self.state.len())
+            .field("chain_seq", &self.chain.seq)
+            .field("max_hlc", &self.max_hlc)
+            .field("base_ops", &self.base_ops)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<D: Domain> Clone for OpLog<D> {
@@ -45,6 +102,7 @@ impl<D: Domain> Clone for OpLog<D> {
             chain: self.chain.clone(),
             max_hlc: self.max_hlc,
             state: self.state.clone(),
+            base_ops: self.base_ops,
         }
     }
 }
@@ -75,6 +133,7 @@ impl<D: Domain> OpLog<D> {
             chain: ChainHead::genesis(),
             max_hlc: Hlc::default(),
             state: D::State::default(),
+            base_ops: 0,
         }
     }
 
@@ -107,6 +166,7 @@ impl<D: Domain> OpLog<D> {
         }
         check_op_err(&op, now_ms)?;
         D::validate(self, &op, origin)?;
+        D::validate_op(&self.state, &op, D::class(&op.kind))?;
         self.apply(op, origin)
     }
 
@@ -115,6 +175,98 @@ impl<D: Domain> OpLog<D> {
     /// Sealed ops are checked here too: [`Origin::Client`] is refused, a draft kind must not carry a
     /// seal, and the seal must be exactly the next link of the chain.
     pub fn apply(&mut self, op: Op<D::Payload>, origin: Origin) -> Result<Applied> {
+        self.apply_core(op, origin, None)
+    }
+
+    /// [`OpLog::apply`] that records what it changed in `cp`, so the whole batch can be taken back with
+    /// [`OpLog::rollback`] (an undo log: no clone of the state, see [`crate::undo`]).
+    pub fn apply_tracked(
+        &mut self,
+        op: Op<D::Payload>,
+        origin: Origin,
+        cp: &mut Checkpoint<D>,
+    ) -> Result<Applied> {
+        self.apply_core(op, origin, Some(cp))
+    }
+
+    /// Start tracking: remembers the chain head and clock to restore on rollback.
+    pub fn checkpoint(&self) -> Checkpoint<D> {
+        Checkpoint {
+            steps: Vec::new(),
+            state: Undo::new(),
+            chain: self.chain.clone(),
+            max_hlc: self.max_hlc,
+            base_ops: self.base_ops,
+        }
+    }
+
+    /// Take back everything applied under `cp`. Afterwards the log (ops, tombstones, chain head, clock and
+    /// state) equals what it was at [`OpLog::checkpoint`].
+    pub fn rollback(&mut self, mut cp: Checkpoint<D>) {
+        while let Some(step) = cp.steps.pop() {
+            match step {
+                Step::RemoveOp(id) => {
+                    self.ops.remove(&id);
+                }
+                Step::ForgetVoid { void, target } => self.tombstones.forget(&void, &target),
+                Step::RemoveSealed(id) => {
+                    self.sealed_ids.remove(&id);
+                }
+            }
+        }
+        cp.state.unwind(&mut self.state);
+        self.chain = cp.chain;
+        self.max_hlc = cp.max_hlc;
+        self.base_ops = cp.base_ops;
+    }
+
+    /// Apply all `ops` or none: on the first error everything applied so far is rolled back. Returns what each
+    /// op did.
+    pub fn apply_all(
+        &mut self,
+        ops: impl IntoIterator<Item = Op<D::Payload>>,
+        origin: Origin,
+    ) -> Result<Vec<Applied>> {
+        let mut cp = self.checkpoint();
+        let mut out = Vec::new();
+        for op in ops {
+            match self.apply_tracked(op, origin, &mut cp) {
+                Ok(a) => out.push(a),
+                Err(e) => {
+                    self.rollback(cp);
+                    return Err(e);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// "What would the state look like if these ops were applied": apply `ops`, run `f` against the result,
+    /// roll everything back. The replacement of "clone the state, apply to the clone, derive" (Lilac).
+    pub fn speculate<T>(
+        &mut self,
+        ops: impl IntoIterator<Item = Op<D::Payload>>,
+        origin: Origin,
+        f: impl FnOnce(&OpLog<D>) -> T,
+    ) -> Result<T> {
+        let mut cp = self.checkpoint();
+        for op in ops {
+            if let Err(e) = self.apply_tracked(op, origin, &mut cp) {
+                self.rollback(cp);
+                return Err(e);
+            }
+        }
+        let out = f(self);
+        self.rollback(cp);
+        Ok(out)
+    }
+
+    fn apply_core(
+        &mut self,
+        op: Op<D::Payload>,
+        origin: Origin,
+        mut cp: Option<&mut Checkpoint<D>>,
+    ) -> Result<Applied> {
         match self.known(&op) {
             Some(true) => return Ok(Applied::Duplicate),
             Some(false) => return Err(CoreError::OpConflict(op.id)),
@@ -144,16 +296,31 @@ impl<D: Domain> OpLog<D> {
                 "op {target} is sealed and cannot be voided; append a reversing op instead"
             )));
         }
-        D::apply(&mut self.state, &op)?;
+        match cp.as_deref_mut() {
+            Some(cp) => D::apply_undoable(&mut self.state, &op, &mut cp.state)?,
+            None => D::apply(&mut self.state, &op)?,
+        }
         if op.hlc > self.max_hlc {
             self.max_hlc = op.hlc;
         }
         if let Some(target) = D::tombstone_target(&op.kind) {
             self.tombstones.record(op.id, target);
+            if let Some(cp) = cp.as_deref_mut() {
+                cp.steps.push(Step::ForgetVoid {
+                    void: op.id,
+                    target,
+                });
+            }
         }
         if class == OpClass::Sealed {
             self.chain.advance(&op);
             self.sealed_ids.insert(op.id);
+            if let Some(cp) = cp.as_deref_mut() {
+                cp.steps.push(Step::RemoveSealed(op.id));
+            }
+        }
+        if let Some(cp) = cp {
+            cp.steps.push(Step::RemoveOp(op.id));
         }
         self.ops.insert(op.id, op);
         Ok(Applied::New)
@@ -197,9 +364,68 @@ impl<D: Domain> OpLog<D> {
         v
     }
 
-    /// Number of ops.
+    /// Number of ops (including the ones folded into the snapshot this log started from).
     pub fn op_count(&self) -> usize {
-        self.ops.len()
+        self.base_ops + self.ops.len()
+    }
+
+    /// The class of an op as the domain defines it (never taken from the wire).
+    pub fn class_of(op: &Op<D::Payload>) -> OpClass {
+        D::class(&op.kind)
+    }
+
+    /// Serialise the log's bookkeeping and the folded state (see [`Domain::snapshot_encode`]) so that a restart
+    /// can resume from them and replay only the ops after them (`OpLog::from_snapshot`). The op set itself is
+    /// not part of the snapshot: after a restore, [`OpLog::op`], [`OpLog::ops`] and duplicate detection only
+    /// cover ops folded since (the database remains the store of record).
+    pub fn snapshot(&self) -> Result<Vec<u8>> {
+        let state = D::snapshot_encode(&self.state)?;
+        let head = SnapshotHeader {
+            format: D::SNAPSHOT_FORMAT,
+            chain_seq: self.chain.seq,
+            chain_hash: self.chain.hash.clone(),
+            max_hlc: self.max_hlc.to_string(),
+            op_count: self.op_count(),
+            tombstones: self.tombstones.pairs(),
+            sealed_ids: self.sealed_ids.iter().copied().collect(),
+        };
+        let mut out = serde_json::to_vec(&head).map_err(|e| CoreError::Internal(e.to_string()))?;
+        out.push(b'\n');
+        out.extend_from_slice(&state);
+        Ok(out)
+    }
+
+    /// Rebuild a log from [`OpLog::snapshot`] bytes. Fails when the snapshot is of another format.
+    pub fn from_snapshot(bytes: &[u8]) -> Result<Self> {
+        let nl = bytes
+            .iter()
+            .position(|b| *b == b'\n')
+            .ok_or_else(|| CoreError::Internal("snapshot has no header".into()))?;
+        let head: SnapshotHeader = serde_json::from_slice(&bytes[..nl])
+            .map_err(|e| CoreError::Internal(format!("snapshot header: {e}")))?;
+        if head.format != D::SNAPSHOT_FORMAT {
+            return Err(CoreError::Internal(format!(
+                "snapshot format {} is not {}",
+                head.format,
+                D::SNAPSHOT_FORMAT
+            )));
+        }
+        let mut log = OpLog::new();
+        log.state = D::snapshot_decode(&bytes[nl + 1..])?;
+        log.chain = ChainHead {
+            seq: head.chain_seq,
+            hash: head.chain_hash,
+        };
+        log.max_hlc = head
+            .max_hlc
+            .parse()
+            .map_err(|e| CoreError::Internal(format!("snapshot clock: {e}")))?;
+        log.base_ops = head.op_count;
+        for (void, target) in head.tombstones {
+            log.tombstones.record(void, target);
+        }
+        log.sealed_ids = head.sealed_ids.into_iter().collect();
+        Ok(log)
     }
 
     /// Highest HLC seen (used to resume a device clock).

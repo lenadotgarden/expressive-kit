@@ -1,9 +1,23 @@
 //! The [`Domain`] trait: everything an app contributes to the sync engine.
 
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 use crate::log::OpLog;
 use crate::op::{Op, OpClass, OpPayload};
+use crate::undo::Undo;
 use kit_hlc::Id;
+
+/// Which op kinds are sealed (server authored, hash chained, never voidable). The default
+/// [`Domain::class`] reads it, so a domain with only a list of kinds writes one constant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SealPolicy {
+    /// Wire names of the sealed kinds. Empty: every op is a draft.
+    pub sealed_kinds: &'static [&'static str],
+}
+
+impl SealPolicy {
+    /// No sealed kinds.
+    pub const NONE: SealPolicy = SealPolicy { sealed_kinds: &[] };
+}
 
 /// Who is handing an op to the log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -32,6 +46,10 @@ pub enum Origin {
 /// }
 /// ```
 pub trait Domain: Sized + 'static {
+    /// Name of the domain (lower case). Informational for generic code (logs, metrics labels); the server
+    /// takes its identity from `ServerApp::NAME`.
+    const NAME: &'static str = "";
+
     /// Typed op payloads (see [`op_kinds!`](crate::op_kinds)).
     type Payload: OpPayload;
     /// The folded state (entity tables, registers). `Default` is the empty state.
@@ -47,9 +65,61 @@ pub trait Domain: Sized + 'static {
         Ok(())
     }
 
-    /// Which class a payload belongs to. Default: everything is a draft.
-    fn class(_payload: &Self::Payload) -> OpClass {
-        OpClass::Draft
+    /// The kinds that are sealed. Default: none.
+    fn seal_policy() -> SealPolicy {
+        SealPolicy::NONE
+    }
+
+    /// Which class a payload belongs to. Default: sealed when its kind is listed in [`Domain::seal_policy`],
+    /// draft otherwise. Override for a class that depends on the payload content.
+    fn class(payload: &Self::Payload) -> OpClass {
+        if Self::seal_policy().sealed_kinds.contains(&payload.kind()) {
+            OpClass::Sealed
+        } else {
+            OpClass::Draft
+        }
+    }
+
+    /// State based validation of an op coming from outside, called with the class the op belongs to, right
+    /// after [`Domain::validate`]. Use it for rules that only need the folded state (a closed period refuses
+    /// ops dated inside it). Must not require that referenced entities already exist.
+    fn validate_op(_state: &Self::State, _op: &Op<Self::Payload>, _class: OpClass) -> Result<()> {
+        Ok(())
+    }
+
+    /// HTTP status of an app defined error code (`CoreError::new(code, ..)`). `None`: let the kit decide (422).
+    fn http_status(_code: &str) -> Option<u16> {
+        None
+    }
+
+    /// [`Domain::apply`] that also records in `undo` how to take the op back out of `state`.
+    ///
+    /// The default is correct for every domain and clones the state once per op (the cost this API exists to
+    /// avoid). Override it for large states: record only what the fold touched (see `LwwMap::register` and
+    /// `LwwMap::restore`). Contract: after `undo.unwind(state)` the state equals the one before the call,
+    /// also when `apply` failed half way (record before you mutate, or return the error before mutating).
+    fn apply_undoable(
+        state: &mut Self::State,
+        op: &Op<Self::Payload>,
+        undo: &mut Undo<Self::State>,
+    ) -> Result<()> {
+        let before = state.clone();
+        undo.record(move |s| *s = before);
+        Self::apply(state, op)
+    }
+
+    /// Format number of [`Domain::snapshot_encode`] output; 0 means the domain has no snapshots. A change of
+    /// the byte layout must bump it: the server ignores snapshots of another format and replays the log.
+    const SNAPSHOT_FORMAT: u32 = 0;
+
+    /// Serialise the folded state (opaque to the kit). Only called when [`Domain::SNAPSHOT_FORMAT`] is not 0.
+    fn snapshot_encode(_state: &Self::State) -> Result<Vec<u8>> {
+        Err(CoreError::Internal("this domain has no snapshots".into()))
+    }
+
+    /// Inverse of [`Domain::snapshot_encode`].
+    fn snapshot_decode(_bytes: &[u8]) -> Result<Self::State> {
+        Err(CoreError::Internal("this domain has no snapshots".into()))
     }
 
     /// If the payload is a void (tombstone) op, the op it voids.

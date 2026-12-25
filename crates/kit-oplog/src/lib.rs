@@ -26,14 +26,16 @@ pub mod op;
 pub mod seal;
 pub mod testkit;
 pub mod tombstone;
+pub mod undo;
 
-pub use domain::{Domain, Origin};
-pub use error::{CoreError, Result};
-pub use log::{Applied, OpLog};
+pub use domain::{Domain, Origin, SealPolicy};
+pub use error::{CoreError, Result, StatusMapper, set_status_mapper};
+pub use log::{Applied, Checkpoint, OpLog};
 pub use lww::{Lww, LwwMap};
 pub use op::{OP_VERSION, Op, OpClass, OpPayload, OpWire, RawPayload, Seal, double_option};
 pub use seal::{ChainHead, ChainReport, GENESIS_HASH, canonical_json, verify_chain};
 pub use tombstone::Tombstones;
+pub use undo::Undo;
 
 #[doc(hidden)]
 pub use serde_json;
