@@ -204,9 +204,18 @@ pub struct ChainReport {
 pub fn verify_chain<'a, P: OpPayload>(
     ops: impl IntoIterator<Item = &'a Op<P>>,
 ) -> Result<ChainReport> {
+    verify_chain_from(ChainHead::genesis(), ops)
+}
+
+/// [`verify_chain`] for a chain that starts after `start` (the head a snapshot was taken at): the first link
+/// must extend `start`.
+pub fn verify_chain_from<'a, P: OpPayload>(
+    start: ChainHead,
+    ops: impl IntoIterator<Item = &'a Op<P>>,
+) -> Result<ChainReport> {
     let mut sealed: Vec<&Op<P>> = ops.into_iter().filter(|o| o.seal.is_some()).collect();
     sealed.sort_by_key(|o| o.seal.as_ref().map_or(0, |s| s.seq));
-    let mut head = ChainHead::genesis();
+    let mut head = start;
     for op in sealed {
         head.check_next(op)?;
         head.advance(op);

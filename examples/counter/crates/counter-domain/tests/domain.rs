@@ -212,6 +212,7 @@ fn a_sealed_close_is_listed_verified_and_never_undone() {
         kind: CounterOp::Void(counter_domain::ops::Void { target: id }),
         v: 1,
         seal: None,
+        entity_id: None,
     };
     assert_eq!(
         log.apply(void, Origin::Client).unwrap_err().code(),
@@ -254,6 +255,7 @@ fn history(acts: &[Act]) -> Vec<Op<CounterOp>> {
         kind,
         v: 1,
         seal: None,
+        entity_id: None,
     };
     let cid = |c: u8| Id::from_u128(0x50 + u128::from(c));
     let mut ops: Vec<Op<CounterOp>> = (0..3u8)

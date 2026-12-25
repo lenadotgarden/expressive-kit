@@ -598,3 +598,17 @@ fn bench_clone_versus_undo_log() {
         );
     }
 }
+
+#[test]
+fn a_restored_log_verifies_its_tail_against_the_snapshot_head() {
+    let mut log = OpLog::<Fast>::new();
+    let c1 = log.seal(op(1, 10, 20_000, Toy::Close(Close { total: 1 })));
+    log.apply(c1, Origin::Server).unwrap();
+    let mut restored = OpLog::<Fast>::from_snapshot(&log.snapshot().unwrap()).unwrap();
+    let c2 = restored.seal(op(2, 11, 20_001, Toy::Close(Close { total: 2 })));
+    restored.apply(c2, Origin::Server).unwrap();
+    let r = restored.verify_chain().unwrap();
+    assert_eq!((r.len, r.head.seq), (2, 2));
+    // the plain function, which starts at genesis, cannot see the first link any more
+    assert!(verify_chain(restored.ops()).is_err());
+}

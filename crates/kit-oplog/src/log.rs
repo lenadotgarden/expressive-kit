@@ -48,6 +48,8 @@ pub struct OpLog<D: Domain> {
     state: D::State,
     /// Ops folded into a snapshot this log started from (not held in `ops`).
     base_ops: usize,
+    /// Chain head of that snapshot (genesis when the log did not start from one).
+    base_chain: ChainHead,
 }
 
 enum Step {
@@ -103,6 +105,7 @@ impl<D: Domain> Clone for OpLog<D> {
             max_hlc: self.max_hlc,
             state: self.state.clone(),
             base_ops: self.base_ops,
+            base_chain: self.base_chain.clone(),
         }
     }
 }
@@ -134,6 +137,7 @@ impl<D: Domain> OpLog<D> {
             max_hlc: Hlc::default(),
             state: D::State::default(),
             base_ops: 0,
+            base_chain: ChainHead::genesis(),
         }
     }
 
@@ -342,6 +346,13 @@ impl<D: Domain> OpLog<D> {
         &self.chain
     }
 
+    /// Verify the sealed chain of the ops this log holds. A log restored from a snapshot verifies the ops since
+    /// the snapshot against the head it was taken at; the database holds (and `Store::verify_chain` verifies)
+    /// the whole chain.
+    pub fn verify_chain(&self) -> Result<crate::seal::ChainReport> {
+        crate::seal::verify_chain_from(self.base_chain.clone(), self.ops.values())
+    }
+
     /// The folded domain state.
     pub fn state(&self) -> &D::State {
         &self.state
@@ -421,6 +432,7 @@ impl<D: Domain> OpLog<D> {
             .parse()
             .map_err(|e| CoreError::Internal(format!("snapshot clock: {e}")))?;
         log.base_ops = head.op_count;
+        log.base_chain = log.chain.clone();
         for (void, target) in head.tombstones {
             log.tombstones.record(void, target);
         }
