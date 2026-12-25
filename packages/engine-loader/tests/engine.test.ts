@@ -20,7 +20,7 @@ const GHOST = '00000000-0000-7000-8000-00000000ffff';
 describe('Engine over the counter domain', () => {
   it('lists the registry and runs a typed command', async () => {
     const e = await make({ now: clock().now });
-    expect(e.registry).toHaveLength(10);
+    expect(e.registry).toHaveLength(12);
     expect(e.registry.find((c) => c.name === 'counter_incr')?.mutation).toBe(true);
     expect(e.registry.find((c) => c.name === 'counter_list')?.mutation).toBe(false);
     expect(e.registry.find((c) => c.name === 'counter_delete')?.needs_confirmation).toBe(true);

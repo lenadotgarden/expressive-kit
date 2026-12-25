@@ -1,7 +1,7 @@
 {
-  "raw": 300003,
-  "gzip": 102651,
-  "brotli": 83818,
+  "raw": 311556,
+  "gzip": 106575,
+  "brotli": 87158,
   "glue_raw": 15845,
   "glue_gzip": 3338,
   "budget_gzip": 200000
