@@ -34,6 +34,11 @@ allow = [
   "CDLA-Permissive-2.0", # webpki-roots: the Mozilla CA bundle as data (Web Push talks https to the browsers' push services)
 ]
 
+# Only built with the `sqlcipher` feature of kit-store (CI-only): SQLite public domain blessing and the libtomcrypt WTFPL.
+[[licenses.exceptions]]
+crate = "sqlcipher-src"
+allow = ["blessing", "WTFPL"]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "allow" # path dependencies inside the workspace have no version
