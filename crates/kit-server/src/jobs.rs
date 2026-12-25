@@ -40,7 +40,7 @@ pub fn builtin<D: ServerApp>(cfg: &Config) -> Vec<Job<D>> {
             "housekeeping",
             Duration::from_secs(60),
             |app: AppState<D>| async move {
-                app.blocking(|i| i.housekeeping())
+                app.blocking(crate::app::Inner::housekeeping)
                     .await
                     .map_err(|e| anyhow::anyhow!("{e}"))
             },

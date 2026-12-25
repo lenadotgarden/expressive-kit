@@ -141,6 +141,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::items_after_statements)]
     fn composed_redactors_run_in_order_and_the_writer_applies_them() {
         let digits: Redactor = Arc::new(|l| l.replace("4242", "####"));
         let red = compose(vec![digits, Arc::new(|l: &str| l.to_uppercase())]);

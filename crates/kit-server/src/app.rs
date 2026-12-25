@@ -239,7 +239,7 @@ impl<D: ServerApp> AppState<D> {
                 }
                 Ok(None) => {}
                 Err(e) => {
-                    tracing::warn!(error = %e, "ignoring the snapshot, replaying the whole log")
+                    tracing::warn!(error = %e, "ignoring the snapshot, replaying the whole log");
                 }
             }
         }

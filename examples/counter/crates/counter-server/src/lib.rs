@@ -219,7 +219,7 @@ pub fn ledger_audit_job() -> Job<CounterApp> {
         std::time::Duration::from_secs(6 * 3600),
         |app| async move {
             let (len, head) = app
-                .blocking(|i| i.verify_chain())
+                .blocking(kit_server::app::Inner::verify_chain)
                 .await
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
             tracing::info!(len, head, "ledger audit ok");

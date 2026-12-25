@@ -5,6 +5,7 @@
 //! [`Metrics::inc`] and [`Metrics::set`].
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::sync::{Mutex, PoisonError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,21 +84,19 @@ impl Metrics {
         let g = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let mut out = String::new();
         for (name, (kind, help)) in &g.kinds {
-            out.push_str(&format!("# HELP {name} {help}\n"));
-            out.push_str(&format!(
-                "# TYPE {name} {}\n",
-                if *kind == Kind::Counter {
-                    "counter"
-                } else {
-                    "gauge"
-                }
-            ));
+            let _ = writeln!(out, "# HELP {name} {help}");
+            let ty = if *kind == Kind::Counter {
+                "counter"
+            } else {
+                "gauge"
+            };
+            let _ = writeln!(out, "# TYPE {name} {ty}");
             for ((n, labels), v) in &g.values {
                 if n == name {
                     if v.fract() == 0.0 && v.abs() < 1e15 {
-                        out.push_str(&format!("{name}{labels} {}\n", *v as i64));
+                        let _ = writeln!(out, "{name}{labels} {}", *v as i64);
                     } else {
-                        out.push_str(&format!("{name}{labels} {v}\n"));
+                        let _ = writeln!(out, "{name}{labels} {v}");
                     }
                 }
             }
