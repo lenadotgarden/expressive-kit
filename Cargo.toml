@@ -1,0 +1,80 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/lenadotgarden/expressive-kit"
+authors = ["Léna Le Poulichet"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+doc_markdown = "allow"
+too_many_lines = "allow"
+
+# Same pins as Lilac (verified there), see docs/ARCHITECTURE.md.
+[workspace.dependencies]
+axum = "0.8.9"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "signal", "time", "fs", "sync"] }
+tower = "0.5.3"
+tower-http = { version = "0.7.1", features = ["cors", "trace", "compression-gzip", "limit", "set-header", "fs"] }
+utoipa = { version = "6.0.0", features = ["axum_extras", "uuid"] }
+utoipa-scalar = { version = "0.4.0", features = ["axum"] }
+rmcp = { version = "3.16.0", features = ["server", "transport-streamable-http-server"] }
+schemars = "1.2.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.43.0", features = ["bundled", "backup", "modern_sqlite"] }
+rusqlite_migration = "2.9.0"
+uuid = { version = "1.29.3", features = ["v7", "serde"] }
+jiff = { version = "1.1.1", features = ["serde"] }
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+clap = { version = "4.6.10", features = ["derive", "env"] }
+sha2 = "0.11.3"
+subtle = "2.6.1"
+rand = "0.10.5"
+tower_governor = { version = "0.8.0", default-features = false, features = ["axum"] }
+rust-embed = "8.14.0"
+tokio-stream = "0.1.19"
+futures = "0.3.34"
+wasm-bindgen = "=0.2.130"
+
+# Kit crates (apps consume them through path dependencies, see docs/USING-THE-KIT.md).
+kit-hlc = { path = "crates/kit-hlc" }
+kit-oplog = { path = "crates/kit-oplog" }
+kit-registry = { path = "crates/kit-registry" }
+kit-store = { path = "crates/kit-store" }
+kit-server = { path = "crates/kit-server" }
+kit-wasm-bindings = { path = "crates/kit-wasm-bindings" }
+
+# Size-optimised wasm build: `cargo build -p <app>-wasm --target wasm32-unknown-unknown --profile wasm-release`.
+# No `strip`: wasm-bindgen needs the target_features section. Profiles only apply at the workspace root of the
+# app, so apps copy this block (docs/USING-THE-KIT.md).
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true

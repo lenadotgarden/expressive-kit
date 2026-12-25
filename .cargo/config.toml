@@ -1,0 +1,16 @@
+# Single shared target dir at the repo root (disk is tight on the dev host).
+[build]
+target-dir = ".target"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+# Static musl build on a glibc-headed `cc` (dev host only; CI uses musl-tools).
+# Build with: PATH=<gcc-wrapper>/bin:$PATH cargo build --release --target aarch64-unknown-linux-musl
+[target.aarch64-unknown-linux-musl]
+linker = "cc"
+
+[env]
+CC_aarch64_unknown_linux_musl = "cc"
+LIBSQLITE3_FLAGS = "-DSQLITE_DISABLE_LFS"

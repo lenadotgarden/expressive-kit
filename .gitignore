@@ -1,0 +1,17 @@
+.target/
+target/
+node_modules/
+dist/
+*.db
+*.db-wal
+*.db-shm
+.env
+.DS_Store
+docs/shots/
+spikes/**/target/
+spikes/**/node_modules/
+spikes/.target/
+playwright-report/
+test-results/
+dist-bin/
+dist-*/

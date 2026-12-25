@@ -1,0 +1,31 @@
+[package]
+name = "kit-registry"
+description = "One command table for REST, OpenAPI, MCP and WASM: typed commands with scopes, schemas, idempotency and confirmation flags."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# JSON Schema of command inputs/outputs (MCP tool schemas, OpenAPI). Apps derive `JsonSchema` on their DTOs
+# behind their own `schemars` feature that forwards here.
+schemars = ["dep:schemars", "kit-oplog/schemars"]
+# utoipa `ToSchema` of `Scope` (REST OpenAPI document).
+openapi = ["dep:utoipa", "kit-oplog/openapi"]
+
+[dependencies]
+kit-hlc = { workspace = true }
+kit-oplog = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+schemars = { workspace = true, optional = true }
+utoipa = { workspace = true, optional = true }
+
+[dev-dependencies]
+proptest = "1"

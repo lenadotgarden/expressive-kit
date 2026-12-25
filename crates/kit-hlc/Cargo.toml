@@ -1,0 +1,28 @@
+[package]
+name = "kit-hlc"
+description = "Identifiers, hybrid logical clock and civil dates for local-first apps. Pure: no IO, no clock, no randomness."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# JSON Schema of the id/clock/date types (MCP tool schemas).
+schemars = ["dep:schemars"]
+# utoipa ToSchema of the id/clock/date types (REST OpenAPI document).
+openapi = ["dep:utoipa"]
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+schemars = { workspace = true, optional = true }
+utoipa = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
