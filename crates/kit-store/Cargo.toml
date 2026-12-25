@@ -1,0 +1,33 @@
+[package]
+name = "kit-store"
+description = "SQLite persistence for kit apps: append-only op log with seals, snapshots, tokens, pairing, idempotency keys, push subscriptions, backups with integrity check."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["bundled"]
+# Bundled SQLite (what Lilac ships).
+bundled = ["rusqlite/bundled"]
+# SQLCipher for the live database (key from the app's credential). Mutually exclusive with `bundled`: build with
+# `--no-default-features --features sqlcipher`. Needs a C toolchain with `make` and perl (vendored OpenSSL), so it is
+# built in CI only; see docs/crates/kit-store.md. NOT built or tested on the dev host.
+sqlcipher = ["rusqlite/bundled-sqlcipher-vendored-openssl"]
+
+[dependencies]
+kit-hlc = { workspace = true }
+kit-oplog = { workspace = true }
+kit-registry = { workspace = true }
+rusqlite = { workspace = true }
+rusqlite_migration = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+rand = { workspace = true }
