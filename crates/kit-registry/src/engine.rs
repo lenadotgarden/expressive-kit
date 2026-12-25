@@ -128,8 +128,66 @@ impl<D: CommandSet> Engine<D> {
         let ctx = self.ctx(ctx_json)?;
         let out = Registry::<D>::dispatch(&self.log, &ctx, name, input)?;
         let ops: Vec<Value> = out.ops.iter().map(|o| json!(o)).collect();
-        serde_json::to_string(&json!({"ops": ops, "output": out.output}))
-            .map_err(|e| ApiError::bad_json("output", &e))
+        let mut v = json!({"ops": ops, "output": out.output});
+        if !out.effects.is_empty() {
+            v["effects"] = json!(out.effects);
+        }
+        serde_json::to_string(&v).map_err(|e| ApiError::bad_json("output", &e))
+    }
+
+    /// [`Engine::dispatch`] as the **device** surface (what the wasm exports call): commands that need the
+    /// server (prepare, commit and external tiers, and anything flagged `server_only`) are answered
+    /// `needs_server` instead of producing ops the device cannot make valid (an unsealed preview of a sealed
+    /// fact would fail to apply with `chain_broken`).
+    pub fn dispatch_client(
+        &self,
+        name: &str,
+        input_json: &str,
+        ctx_json: &str,
+    ) -> Result<String, ApiError> {
+        if let Some(def) = Registry::<D>::get(name)
+            && def.needs_server()
+        {
+            return Err(ApiError {
+                code: "needs_server",
+                message: format!("`{name}` runs on the server only; try again online"),
+            });
+        }
+        self.dispatch(name, input_json, ctx_json)
+    }
+
+    /// Fold ONE op (JSON) as a replica: `{status: "new" | "duplicate"}`, or an error with the core code.
+    pub fn apply(&mut self, op_json: &str) -> Result<String, ApiError> {
+        let v: Value = serde_json::from_str(op_json).map_err(|e| ApiError::bad_json("op", &e))?;
+        let op = serde_json::from_value::<Op<D::Payload>>(v).map_err(|e| ApiError {
+            code: "invalid_op",
+            message: e.to_string(),
+        })?;
+        let status = match self.log.apply(op, Origin::Replica)? {
+            Applied::New => "new",
+            Applied::Duplicate => "duplicate",
+        };
+        Ok(json!({ "status": status }).to_string())
+    }
+
+    /// The domain's derived views in one JSON document (`CommandSet::derive`).
+    pub fn derive(&self, ctx_json: &str) -> Result<String, ApiError> {
+        let ctx = self.ctx(ctx_json)?;
+        serde_json::to_string(&D::derive(&self.log, &ctx))
+            .map_err(|e| ApiError::bad_json("derived", &e))
+    }
+
+    /// Verify the sealed chain of a JSON array of ops without loading them anywhere (a device checking what it
+    /// is about to fold): `{ok: true, len, head}` or `{ok: false, error}`.
+    pub fn verify_ops(ops_json: &str) -> String {
+        let parsed: Result<Vec<Op<D::Payload>>, _> = serde_json::from_str(ops_json);
+        match parsed {
+            Ok(ops) => match verify_chain(ops.iter()) {
+                Ok(r) => json!({"ok": true, "len": r.len, "head": r.head.hash}).to_string(),
+                Err(e) => json!({"ok": false, "error": e.to_string()}).to_string(),
+            },
+            Err(e) => json!({"ok": false, "error": format!("ops: {e}")}).to_string(),
+        }
     }
 
     /// [`Engine::dispatch`] and fold the resulting ops into the state at once (non persistent callers).

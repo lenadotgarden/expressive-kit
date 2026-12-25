@@ -294,6 +294,7 @@ fn hlc_of_a_command_resumes_after_the_log() {
         }),
         v: 1,
         seal: None,
+        entity_id: None,
     };
     log.apply(late.clone(), Origin::Replica).unwrap();
     late.id = Id::from_u128(2);

@@ -1,6 +1,6 @@
 //! The command table with its JSON schemas, computed once. REST/OpenAPI/MCP generators read this.
 
-use crate::registry::{CommandSet, Idempotency, Registry, Scope};
+use crate::registry::{CommandSet, Confirm, Idempotency, McpHints, Registry, Scope, Tier};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -66,6 +66,27 @@ pub struct CommandMeta {
     pub idempotency: Idempotency,
     /// Needs explicit confirmation.
     pub needs_confirmation: bool,
+    /// Tier in the prepare and commit protocol.
+    pub tier: Tier,
+    /// Capability required of integration and agent tokens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capability: Option<&'static str>,
+    /// Confirmation policy for agents.
+    pub confirm: Confirm,
+    /// Extra error codes.
+    pub errors: &'static [&'static str],
+    /// MCP annotation overrides.
+    #[serde(skip)]
+    pub mcp: McpHints,
+    /// Not runnable on a device (see `CommandDef::needs_server`).
+    pub server_only: bool,
+    /// Limited by the caller's entity list.
+    pub entity_scoped: bool,
+    /// Commit command that consumes the confirmation this prepare command stores.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prepares: Option<&'static str>,
+    /// Consumes a stored confirmation before running.
+    pub consumes_confirmation: bool,
     /// JSON Schema of the input (normalised).
     pub input_schema: Value,
     /// JSON Schema of the output (normalised).
@@ -92,6 +113,15 @@ impl Catalog {
                     example: serde_json::from_str(c.example).unwrap_or(Value::Null),
                     idempotency: c.idempotency,
                     needs_confirmation: c.needs_confirmation,
+                    tier: c.tier,
+                    capability: c.capability,
+                    confirm: c.confirm,
+                    errors: c.errors,
+                    mcp: c.mcp,
+                    server_only: c.needs_server(),
+                    entity_scoped: c.entity_scoped,
+                    prepares: c.prepares,
+                    consumes_confirmation: c.consumes_confirmation,
                     input_schema,
                     output_schema,
                 }

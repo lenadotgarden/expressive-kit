@@ -1,8 +1,9 @@
 //! The injected environment of one command call.
 
+use crate::registry::SideEffect;
 use kit_hlc::{CivilDate, Hlc, HlcClock, Id, UtcMs};
 use kit_oplog::{OP_VERSION, Op, OpPayload};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 /// Raw inputs of a call, supplied by the host (server, WASM caller, test). JSON shape of the WASM
 /// `ctx_json`: `{now, tz_offset_min, device, id_base}`.
@@ -31,6 +32,7 @@ pub struct OpCtx {
     id_base: Id,
     id_n: Cell<u32>,
     clock: Cell<HlcClock>,
+    effects: RefCell<Vec<SideEffect>>,
 }
 
 impl OpCtx {
@@ -43,7 +45,19 @@ impl OpCtx {
             id_base: env.id_base,
             id_n: Cell::new(0),
             clock: Cell::new(HlcClock::resume(env.device, max_hlc)),
+            effects: RefCell::new(Vec::new()),
         }
+    }
+
+    /// Queue a request for the outside world; the server runs it after the command's transaction commits
+    /// (outbox with retry). Dropped when the handler fails. See [`SideEffect`].
+    pub fn effect(&self, effect: SideEffect) {
+        self.effects.borrow_mut().push(effect);
+    }
+
+    /// Drain the queued effects (what `CommandSet::effects_of` returns).
+    pub fn take_effects(&self) -> Vec<SideEffect> {
+        std::mem::take(&mut *self.effects.borrow_mut())
     }
 
     /// A fresh id (derived from the injected base, so no randomness here).
@@ -79,6 +93,7 @@ impl OpCtx {
             kind,
             v: OP_VERSION,
             seal: None,
+            entity_id: None,
         }
     }
 }

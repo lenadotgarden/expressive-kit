@@ -66,12 +66,181 @@ impl Idempotency {
     }
 }
 
-/// What a command produced: ops to persist plus its JSON output.
+/// The kind of a command in the two-phase protocol of apps that issue irreversible facts. Orthogonal to
+/// [`Scope`] (what a token may do): a tier says what the command is.
+///
+/// * `Read`: queries.
+/// * `Draft`: edits reversible data (documents in draft, categorisations, settings).
+/// * `Prepare`: computes a preview of an irreversible action and stores a confirmation; changes nothing.
+/// * `Commit`: performs the irreversible action (appends sealed ops). Needs [`Caller::can_commit`].
+/// * `Admin`: configuration, tokens, exports.
+/// * `External`: talks to the outside world (through an outbox side effect).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Tier {
+    /// Queries only.
+    Read,
+    /// Reversible edits.
+    Draft,
+    /// Preview of an irreversible action.
+    Prepare,
+    /// The irreversible action.
+    Commit,
+    /// Configuration and bulk operations.
+    Admin,
+    /// Side effects on other systems.
+    External,
+}
+
+impl Tier {
+    /// Wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Tier::Read => "read",
+            Tier::Draft => "draft",
+            Tier::Prepare => "prepare",
+            Tier::Commit => "commit",
+            Tier::Admin => "admin",
+            Tier::External => "external",
+        }
+    }
+
+    /// The tier a command gets when it does not declare one: from its scope.
+    pub const fn default_for(scope: Scope) -> Tier {
+        match scope {
+            Scope::Read => Tier::Read,
+            Scope::Write => Tier::Draft,
+            Scope::Admin => Tier::Admin,
+        }
+    }
+}
+
+/// Who must agree before the command runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Confirm {
+    /// No extra agreement beyond the scope and tier checks.
+    None,
+    /// An agent token without `can_commit` is answered `needs_confirmation`: a human has to do it (or approve it).
+    HumanForAgents,
+}
+
+/// What kind of principal is calling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallerKind {
+    /// A person in the app (session or paired device token).
+    Human,
+    /// An LLM agent or script acting for the user.
+    Agent,
+    /// Another system calling a narrow entry point (webhook, sibling app).
+    Integration,
+}
+
+impl CallerKind {
+    /// Wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CallerKind::Human => "human",
+            CallerKind::Agent => "agent",
+            CallerKind::Integration => "integration",
+        }
+    }
+
+    /// Parse `human|agent|integration`.
+    pub fn parse(s: &str) -> Option<CallerKind> {
+        match s {
+            "human" => Some(CallerKind::Human),
+            "agent" => Some(CallerKind::Agent),
+            "integration" => Some(CallerKind::Integration),
+            _ => None,
+        }
+    }
+}
+
+/// The authenticated caller as the registry sees it (built from a token by the server).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Caller {
+    /// Kind of principal.
+    pub kind: CallerKind,
+    /// Granted scope.
+    pub scope: Scope,
+    /// May run `Commit` tier commands.
+    pub can_commit: bool,
+    /// Entities the caller is limited to (empty = all).
+    pub entities: Vec<kit_hlc::Id>,
+    /// Integration capabilities granted (for example `events:write`).
+    pub capabilities: Vec<String>,
+    /// Per call options chosen by the transport.
+    pub opts: ExecOpts,
+}
+
+impl Caller {
+    /// A person with `scope` who may commit (the default of the single user apps and of tests).
+    pub fn human(scope: Scope) -> Self {
+        Caller {
+            kind: CallerKind::Human,
+            scope,
+            can_commit: true,
+            entities: Vec::new(),
+            capabilities: Vec::new(),
+            opts: ExecOpts::default(),
+        }
+    }
+
+    /// The same caller with per call options.
+    pub fn with_opts(mut self, opts: ExecOpts) -> Self {
+        self.opts = opts;
+        self
+    }
+}
+
+/// How the MCP annotations of a tool are derived. `None` = derive from the tier.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct McpHints {
+    /// `readOnlyHint`.
+    pub read_only: Option<bool>,
+    /// `idempotentHint`.
+    pub idempotent: Option<bool>,
+    /// `destructiveHint`.
+    pub destructive: Option<bool>,
+}
+
+/// A request for the outside world, produced by a command and executed by the server **after** the
+/// transaction that stored its ops, through an outbox (retry, backoff, idempotency). Serialisable so it can wait in
+/// a table; the key makes enqueueing and execution idempotent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct SideEffect {
+    /// What to do, an app defined name (`upload_document`, `calendar_put`).
+    pub kind: String,
+    /// Idempotency key: at most one outbox row per key, and the key is handed to the executor so the remote side
+    /// can deduplicate too.
+    pub key: String,
+    /// Arguments, opaque to the kit.
+    pub payload: Value,
+}
+
+impl SideEffect {
+    /// Build an effect.
+    pub fn new(kind: impl Into<String>, key: impl Into<String>, payload: Value) -> Self {
+        SideEffect {
+            kind: kind.into(),
+            key: key.into(),
+            payload,
+        }
+    }
+}
+
+/// What a command produced: ops to persist, its JSON output and the requests for the outside world.
 pub struct CommandOutcome<D: Domain> {
     /// Ops to append (already ordered; apply with [`OpLog::apply`]).
     pub ops: Vec<Op<D::Payload>>,
     /// Output matching the command's output type.
     pub output: Value,
+    /// Side effects to run after the transaction commits (see [`SideEffect`]).
+    pub effects: Vec<SideEffect>,
 }
 
 impl<D: Domain> Clone for CommandOutcome<D> {
@@ -79,6 +248,7 @@ impl<D: Domain> Clone for CommandOutcome<D> {
         CommandOutcome {
             ops: self.ops.clone(),
             output: self.output.clone(),
+            effects: self.effects.clone(),
         }
     }
 }
@@ -88,18 +258,19 @@ impl<D: Domain> std::fmt::Debug for CommandOutcome<D> {
         f.debug_struct("CommandOutcome")
             .field("ops", &self.ops)
             .field("output", &self.output)
+            .field("effects", &self.effects)
             .finish()
     }
 }
 
 impl<D: Domain> PartialEq for CommandOutcome<D> {
     fn eq(&self, other: &Self) -> bool {
-        self.ops == other.ops && self.output == other.output
+        self.ops == other.ops && self.output == other.output && self.effects == other.effects
     }
 }
 
 /// Per-call execution options chosen by the transport.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ExecOpts {
     /// The caller explicitly confirmed a `needs_confirmation` command.
     pub confirmed: bool,
@@ -115,6 +286,17 @@ pub trait CommandSet: Domain {
     fn commands() -> &'static [CommandDef<Self, Self::Ctx>];
     /// Build the context of one call. `log` is the state the command will see.
     fn make_ctx(log: &OpLog<Self>, base: OpCtx) -> Self::Ctx;
+
+    /// Side effects the handlers queued in `ctx` during one call (drain them: `OpCtx::take_effects`). Default: none.
+    /// The registry calls it after every handler and keeps the result only when the handler succeeded.
+    fn effects_of(_ctx: &Self::Ctx) -> Vec<SideEffect> {
+        Vec::new()
+    }
+
+    /// The derived views the web app wants in one call (the wasm `derive()` export). Default: `null`.
+    fn derive(_log: &OpLog<Self>, _ctx: &Self::Ctx) -> Value {
+        Value::Null
+    }
 
     /// Convenience: [`CommandSet::make_ctx`] from raw host inputs.
     fn ctx_from_env(log: &OpLog<Self>, env: CtxEnv) -> Self::Ctx {
@@ -138,6 +320,26 @@ pub struct CommandDef<D: Domain, C> {
     pub idempotency: Idempotency,
     /// The caller must confirm explicitly (destructive or irreversible commands).
     pub needs_confirmation: bool,
+    /// What the command is in the prepare/commit protocol (default: from the scope).
+    pub tier: Tier,
+    /// Capability an integration or agent token must hold to call it (`events:write`).
+    pub capability: Option<&'static str>,
+    /// Whether an agent without commit rights has to hand over to a human.
+    pub confirm: Confirm,
+    /// Error codes the command can return besides the generic ones (documented in OpenAPI and MCP).
+    pub errors: &'static [&'static str],
+    /// MCP annotation overrides.
+    pub mcp: McpHints,
+    /// Cannot run on a device: the browser surface answers `needs_server`. Implied by the prepare, commit and
+    /// external tiers.
+    pub server_only: bool,
+    /// The input carries an `entity_id` and a caller limited to some entities may only use its own.
+    pub entity_scoped: bool,
+    /// For a `Prepare` command: the name of the commit command that consumes its confirmation.
+    pub prepares: Option<&'static str>,
+    /// For a `Commit` command: the server consumes the confirmation named by `confirmation_id` first (single use,
+    /// ten minutes, bound to the prepared input) and runs the command on the prepared input.
+    pub consumes_confirmation: bool,
     handler: Handler<D, C>,
     input_schema: fn() -> Value,
     output_schema: fn() -> Value,
@@ -177,10 +379,86 @@ impl<D: Domain, C> CommandDef<D, C> {
             example,
             idempotency,
             needs_confirmation,
+            tier: Tier::default_for(scope),
+            capability: None,
+            confirm: Confirm::None,
+            errors: &[],
+            mcp: McpHints {
+                read_only: None,
+                idempotent: None,
+                destructive: None,
+            },
+            server_only: false,
+            entity_scoped: false,
+            prepares: None,
+            consumes_confirmation: false,
             handler,
             input_schema,
             output_schema,
         }
+    }
+
+    /// Declare the tier explicitly.
+    pub const fn tier(mut self, tier: Tier) -> Self {
+        self.tier = tier;
+        self
+    }
+    /// A `Prepare` command whose confirmation is consumed by `commit_command`.
+    pub const fn prepares(mut self, commit_command: &'static str) -> Self {
+        self.tier = Tier::Prepare;
+        self.prepares = Some(commit_command);
+        self
+    }
+    /// A `Commit` command (needs `can_commit`).
+    pub const fn commit(mut self) -> Self {
+        self.tier = Tier::Commit;
+        self
+    }
+    /// A `Commit` command that consumes a stored confirmation (see [`CommandDef::consumes_confirmation`]).
+    pub const fn consumes_confirmation(mut self) -> Self {
+        self.tier = Tier::Commit;
+        self.consumes_confirmation = true;
+        self
+    }
+    /// An `External` command.
+    pub const fn external(mut self) -> Self {
+        self.tier = Tier::External;
+        self
+    }
+    /// Require a capability.
+    pub const fn capability(mut self, capability: &'static str) -> Self {
+        self.capability = Some(capability);
+        self
+    }
+    /// An agent without commit rights must hand over to a human.
+    pub const fn human_for_agents(mut self) -> Self {
+        self.confirm = Confirm::HumanForAgents;
+        self
+    }
+    /// List the error codes the command may return.
+    pub const fn errors(mut self, errors: &'static [&'static str]) -> Self {
+        self.errors = errors;
+        self
+    }
+    /// Override the MCP annotations.
+    pub const fn mcp_hints(mut self, hints: McpHints) -> Self {
+        self.mcp = hints;
+        self
+    }
+    /// Mark the command as not runnable on a device.
+    pub const fn server_only(mut self) -> Self {
+        self.server_only = true;
+        self
+    }
+    /// Restrict callers limited to some entities to their own (input field `entity_id`).
+    pub const fn entity_scoped(mut self) -> Self {
+        self.entity_scoped = true;
+        self
+    }
+
+    /// Whether a device must refuse to run it itself (`server_only`, or a prepare, commit or external tier).
+    pub const fn needs_server(&self) -> bool {
+        self.server_only || matches!(self.tier, Tier::Prepare | Tier::Commit | Tier::External)
     }
 
     /// JSON Schema of the input (`null` unless the `schemars` feature is on).
@@ -223,10 +501,16 @@ pub fn run<D: Domain, C, I: DeserializeOwned, O: Serialize>(
     let input: I = serde_json::from_value(v).map_err(|e| CoreError::BadInput(e.to_string()))?;
     let (ops, out) = f(log, ctx, input)?;
     let output = serde_json::to_value(out).map_err(|e| CoreError::Internal(e.to_string()))?;
-    Ok(CommandOutcome { ops, output })
+    Ok(CommandOutcome {
+        ops,
+        output,
+        effects: Vec::new(),
+    })
 }
 
-/// Declares the command table of an app.
+/// Declares the command table of an app. After the confirmation flag a row may list builder modifiers
+/// (`prepares("x_confirm")`, `consumes_confirmation()`, `commit()`, `external()`, `tier(..)`, `capability("c")`,
+/// `human_for_agents()`, `errors(&[..])`, `server_only()`, `entity_scoped()`, `mcp_hints(..)`), see [`CommandDef`].
 ///
 /// ```ignore
 /// kit_registry::commands! {
@@ -240,7 +524,7 @@ pub fn run<D: Domain, C, I: DeserializeOwned, O: Serialize>(
 #[macro_export]
 macro_rules! commands {
     ($(#[$m:meta])* $vis:vis static $table:ident : [$dom:ty, $ctx:ty] = {
-        $($name:ident, $scope:ident, $in:ty, $out:ty, $handler:path, $doc:literal, $example:literal, $idem:ident, $confirm:literal;)*
+        $($name:ident, $scope:ident, $in:ty, $out:ty, $handler:path, $doc:literal, $example:literal, $idem:ident, $confirm:literal $(, $modifier:ident ( $($marg:expr),* $(,)? ))* ;)*
     }) => {
         $(#[$m])*
         $vis static $table: &[$crate::CommandDef<$dom, $ctx>] = &[$($crate::CommandDef::new(
@@ -262,7 +546,7 @@ macro_rules! commands {
             },
             $crate::schema_of::<$in>,
             $crate::schema_of::<$out>,
-        ),)*];
+        )$(.$modifier($($marg),*))*,)*];
     };
 }
 
@@ -280,7 +564,7 @@ impl<D: CommandSet> Registry<D> {
         D::commands().iter().find(|c| c.name == name)
     }
 
-    /// Run a command: parse `input`, run the handler, return ops and output. No scope check.
+    /// Run a command: parse `input`, run the handler, return ops, output and side effects. No scope check.
     pub fn dispatch(
         log: &OpLog<D>,
         ctx: &D::Ctx,
@@ -288,11 +572,25 @@ impl<D: CommandSet> Registry<D> {
         input: Value,
     ) -> Result<CommandOutcome<D>> {
         let def = Self::get(name).ok_or_else(|| CoreError::UnknownCommand(name.to_owned()))?;
-        (def.handler)(log, ctx, input)
+        Self::run_def(def, log, ctx, input)
+    }
+
+    fn run_def(
+        def: &CommandDef<D, D::Ctx>,
+        log: &OpLog<D>,
+        ctx: &D::Ctx,
+        input: Value,
+    ) -> Result<CommandOutcome<D>> {
+        let res = (def.handler)(log, ctx, input);
+        // always drain: effects queued by a handler that then failed must not leak into the next call
+        let effects = D::effects_of(ctx);
+        let mut out = res?;
+        out.effects = effects;
+        Ok(out)
     }
 
     /// [`Registry::dispatch`] after the checks every transport shares: the caller's `granted` scope,
-    /// the confirmation flag and the idempotency-key requirement.
+    /// the confirmation flag and the idempotency-key requirement. (A human who may commit.)
     pub fn dispatch_checked(
         log: &OpLog<D>,
         ctx: &D::Ctx,
@@ -301,27 +599,120 @@ impl<D: CommandSet> Registry<D> {
         name: &str,
         input: Value,
     ) -> Result<CommandOutcome<D>> {
-        let def = Self::get(name).ok_or_else(|| CoreError::UnknownCommand(name.to_owned()))?;
-        Self::check(def, granted, opts)?;
-        (def.handler)(log, ctx, input)
+        Self::dispatch_scoped(
+            log,
+            ctx,
+            name,
+            input,
+            &Caller::human(granted).with_opts(opts),
+        )
     }
 
-    /// The pre-flight checks of [`Registry::dispatch_checked`] on their own (the server runs them
-    /// before it takes the write lock).
-    pub fn check(def: &CommandDef<D, D::Ctx>, granted: Scope, opts: ExecOpts) -> Result<()> {
-        if granted < def.scope {
-            return Err(CoreError::Forbidden {
-                command: def.name.to_owned(),
-                required: def.scope.as_str().to_owned(),
-            });
+    /// The whole policy for one call: scope, tier (`Commit` needs `can_commit`), capability, confirmation policy,
+    /// entity scope, the legacy confirmation flag and idempotency key requirement, then the handler.
+    pub fn dispatch_scoped(
+        log: &OpLog<D>,
+        ctx: &D::Ctx,
+        name: &str,
+        input: Value,
+        caller: &Caller,
+    ) -> Result<CommandOutcome<D>> {
+        let def = Self::get(name).ok_or_else(|| CoreError::UnknownCommand(name.to_owned()))?;
+        Self::check_caller(def, caller)?;
+        Self::check_entity(def, caller, &input)?;
+        Self::run_def(def, log, ctx, input)
+    }
+
+    /// The input independent half of the policy of [`Registry::dispatch_scoped`] (the server runs it before it takes
+    /// the write lock).
+    pub fn check_caller(def: &CommandDef<D, D::Ctx>, caller: &Caller) -> Result<()> {
+        let forbidden = |required: &str| CoreError::Forbidden {
+            command: def.name.to_owned(),
+            required: required.to_owned(),
+        };
+        if caller.scope < def.scope {
+            return Err(forbidden(def.scope.as_str()));
         }
-        if def.needs_confirmation && !opts.confirmed {
+        match (caller.kind, def.capability) {
+            (CallerKind::Human, _) | (CallerKind::Agent, None) => {}
+            (_, Some(cap)) => {
+                if !caller.capabilities.iter().any(|c| c == cap) {
+                    return Err(forbidden(&format!("capability {cap}")));
+                }
+            }
+            (CallerKind::Integration, None) => {
+                // an integration may call the entry points of its capabilities and nothing else
+                return Err(forbidden("a capability of the integration token"));
+            }
+        }
+        if def.tier == Tier::Commit && !caller.can_commit {
+            return Err(CoreError::new(
+                "needs_confirmation",
+                format!(
+                    "`{}` commits an irreversible change: a person with commit rights must run or approve it",
+                    def.name
+                ),
+            ));
+        }
+        if def.confirm == Confirm::HumanForAgents
+            && caller.kind == CallerKind::Agent
+            && !caller.can_commit
+        {
+            return Err(CoreError::new(
+                "needs_confirmation",
+                format!("`{}` needs a person to confirm it", def.name),
+            ));
+        }
+        if def.needs_confirmation && !caller.opts.confirmed {
             return Err(CoreError::ConfirmationRequired(def.name.to_owned()));
         }
-        if def.idempotency == Idempotency::KeyRequired && !opts.has_idempotency_key {
+        if def.idempotency == Idempotency::KeyRequired && !caller.opts.has_idempotency_key {
             return Err(CoreError::IdempotencyKeyRequired(def.name.to_owned()));
         }
         Ok(())
+    }
+
+    /// Entity scope: a caller limited to some entities may only call an `entity_scoped` command for them.
+    /// Fails closed when the input names no entity.
+    pub fn check_entity(def: &CommandDef<D, D::Ctx>, caller: &Caller, input: &Value) -> Result<()> {
+        if !def.entity_scoped || caller.entities.is_empty() {
+            return Ok(());
+        }
+        let ok = input
+            .get("entity_id")
+            .and_then(Value::as_str)
+            .and_then(|s| s.parse::<kit_hlc::Id>().ok())
+            .is_some_and(|id| caller.entities.contains(&id));
+        if ok {
+            Ok(())
+        } else {
+            Err(CoreError::Forbidden {
+                command: def.name.to_owned(),
+                required: "an entity the token is allowed to use".to_owned(),
+            })
+        }
+    }
+
+    /// Whether the command should be listed for the caller (MCP `tools/list`): commit tier commands are hidden from
+    /// callers without `can_commit`, and an integration sees only the commands of its capabilities.
+    pub fn visible(def: &CommandDef<D, D::Ctx>, caller: &Caller) -> bool {
+        if def.tier == Tier::Commit && !caller.can_commit {
+            return false;
+        }
+        match caller.kind {
+            CallerKind::Human => true,
+            CallerKind::Agent => def
+                .capability
+                .is_none_or(|c| caller.capabilities.iter().any(|x| x == c)),
+            CallerKind::Integration => def
+                .capability
+                .is_some_and(|c| caller.capabilities.iter().any(|x| x == c)),
+        }
+    }
+
+    /// The legacy pre-flight checks (scope, confirmation flag, key) for a human with `granted` scope.
+    pub fn check(def: &CommandDef<D, D::Ctx>, granted: Scope, opts: ExecOpts) -> Result<()> {
+        Self::check_caller(def, &Caller::human(granted).with_opts(opts))
     }
 
     /// The table as JSON `[{name, scope, description, example, mutation, idempotency, needs_confirmation}]`.
@@ -330,7 +721,7 @@ impl<D: CommandSet> Registry<D> {
             Self::commands()
                 .iter()
                 .map(|c| {
-                    json!({
+                    let mut v = json!({
                         "name": c.name,
                         "scope": c.scope.as_str(),
                         "description": c.description,
@@ -338,7 +729,13 @@ impl<D: CommandSet> Registry<D> {
                         "mutation": c.is_mutation(),
                         "idempotency": c.idempotency.as_str(),
                         "needs_confirmation": c.needs_confirmation,
-                    })
+                        "tier": c.tier.as_str(),
+                        "server_only": c.needs_server(),
+                    });
+                    if let Some(cap) = c.capability {
+                        v["capability"] = json!(cap);
+                    }
+                    v
                 })
                 .collect(),
         )
