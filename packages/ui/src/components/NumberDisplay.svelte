@@ -12,11 +12,17 @@
     unit?: string;
     /** Accessible description for the whole value (defaults to "value unit"). */
     label?: string;
+    /**
+     * Formats the value for display (money from minor units, grouping, a currency sign). Every character of the
+     * result is shown and the characters that change roll. Without it the rounded non negative integer is shown.
+     */
+    formatter?: (value: number) => string;
     class?: string;
   }
-  let { value, size = 72, weight = 700, unit, label, class: cls = '' }: Props = $props();
+  let { value, size = 72, weight = 700, unit, label, formatter, class: cls = '' }: Props = $props();
 
-  const text = $derived(String(Math.max(0, Math.round(value))));
+  const text = $derived(formatter ? formatter(value) : String(Math.max(0, Math.round(value))));
+  let prevValue: number | undefined;
   const digits = $derived(text.split(''));
   const wdth = $derived(widthForDigits(text.length));
   let prev = '';
@@ -26,6 +32,8 @@
     const now = text;
     const was = prev;
     prev = now;
+    const before = prevValue ?? value;
+    prevValue = value;
     if (!was || was === now) return;
     const pad = was.padStart(now.length, ' ');
     const anims: Animation[] = [];
@@ -34,7 +42,7 @@
       if (pad[i] === d) return;
       const el = els[i];
       if (!el) return;
-      const up = Number(now) >= Number(was);
+      const up = formatter ? value >= before : Number(now) >= Number(was);
       const a = animateSpring(
         el,
         [

@@ -283,6 +283,12 @@ describe('NumberDisplay + ShapeMorph', () => {
     expect(q('.digits').getAttribute('aria-hidden')).toBe('true');
     expect(q('.digits').children).toHaveLength(3);
   });
+  it('formats with the app formatter and keeps an aria-label override', () => {
+    const fmt = (n: number) => `${(n / 100).toFixed(2).replace('.', ',')} €`;
+    const { q } = render(NumberDisplay, { value: 123456, formatter: fmt, label: 'Solde: 1234,56 euros' });
+    expect(q('.digits').textContent).toBe('1234,56 €');
+    expect(q('.sr-only').textContent).toBe('Solde: 1234,56 euros');
+  });
   it('ShapeMorph renders a path for the given progress and is decorative without a label', () => {
     const a = render(ShapeMorph, { from: 'Circle', to: 'Cookie9Sided', progress: 0 });
     const b = render(ShapeMorph, { from: 'Circle', to: 'Cookie9Sided', progress: 1 });
