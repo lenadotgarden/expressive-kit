@@ -36,6 +36,7 @@ serde_json = { workspace = true }
 rust-embed = { workspace = true, optional = true }
 
 [dev-dependencies]
+clap = { workspace = true }
 rusqlite = { workspace = true, features = ["bundled"] }
 axum = { workspace = true }
 http-body-util = "0.1"

@@ -481,6 +481,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64ct",
+ "clap",
  "counter-domain",
  "futures",
  "http-body-util",

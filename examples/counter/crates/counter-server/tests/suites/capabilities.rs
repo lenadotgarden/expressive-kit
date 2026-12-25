@@ -326,3 +326,118 @@ async fn tokens_with_an_expiry_stop_working() {
     h.clock.fetch_add(61_000, Ordering::SeqCst);
     assert_eq!(h.get("/api/v1/meta", &s).await.status, 401);
 }
+
+// ---- builder options: tier budgets, readiness checks, extra subcommands, problem urn ------------------
+
+#[tokio::test]
+async fn per_tier_budgets_answer_429_with_retry_after_and_reset_with_the_window() {
+    let dir = crate::common::TmpDir::new("budget");
+    let h = Harness::built(
+        dir,
+        |_| {},
+        |b| {
+            b.tier_budgets(kit_server::TierBudgets {
+                draft: Some(kit_server::Budget::per_second(2)),
+                ..Default::default()
+            })
+        },
+    );
+    for n in 0..2 {
+        let r = h
+            .post(
+                "/api/v1/commands/counter_create",
+                &h.write,
+                json!({"name": format!("c{n}")}),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.text());
+    }
+    let r = h
+        .post(
+            "/api/v1/commands/counter_create",
+            &h.write,
+            json!({"name": "c3"}),
+        )
+        .await;
+    assert_eq!(r.status, 429);
+    assert!(!r.header("retry-after").is_empty());
+    // reads have no budget in this configuration
+    assert_eq!(
+        h.post("/api/v1/commands/counter_list", &h.write, json!({}))
+            .await
+            .status,
+        200
+    );
+    h.clock.fetch_add(1_100, Ordering::SeqCst);
+    let r = h
+        .post(
+            "/api/v1/commands/counter_create",
+            &h.write,
+            json!({"name": "c4"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+}
+
+#[tokio::test]
+async fn an_extra_readiness_check_turns_readyz_into_503() {
+    let dir = crate::common::TmpDir::new("ready");
+    let h = Harness::built(
+        dir,
+        |_| {},
+        |b| b.ready_check("rules", |_| Err("rules not loaded".into())),
+    );
+    let r = h.send(Method::GET, "/readyz", None, None, &[]).await;
+    assert_eq!(r.status, 503);
+    let body = r.json();
+    assert_eq!(body["status"], "unavailable");
+    assert!(body["checks"].to_string().contains("rules not loaded"));
+    // liveness is unaffected
+    assert_eq!(
+        h.send(Method::GET, "/healthz", None, None, &[])
+            .await
+            .status,
+        200
+    );
+}
+
+#[tokio::test]
+async fn an_app_subcommand_runs_with_the_parsed_config() {
+    use std::sync::atomic::AtomicBool;
+    static RAN: AtomicBool = AtomicBool::new(false);
+    let dir = crate::common::TmpDir::new("cmd");
+    let data = dir.path().join("data");
+    let b = counter_server::builder().command(
+        clap::Command::new("hello").about("an app command"),
+        |cfg, _m| {
+            Box::pin(async move {
+                RAN.store(cfg.listen.contains(':'), Ordering::SeqCst);
+                Ok(())
+            })
+        },
+    );
+    b.run_from([
+        "counter-server".into(),
+        "--data-dir".into(),
+        data.into_os_string(),
+        "hello".into(),
+    ])
+    .await
+    .unwrap();
+    assert!(RAN.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn problem_documents_carry_the_apps_urn_prefix() {
+    let h = Harness::new();
+    let r = h.get("/api/v1/commands/no_such_command", &h.write).await;
+    assert!(r.status.is_client_error());
+    assert!(
+        r.json()["type"]
+            .as_str()
+            .unwrap()
+            .starts_with("urn:counter:problem:"),
+        "{}",
+        r.text()
+    );
+}
