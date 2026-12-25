@@ -41,6 +41,13 @@ macro_rules! export_engine {
             $crate::kit_registry::engine::registry_json::<$dom>()
         }
 
+        /// Verify the sealed hash chain of a JSON array of ops without loading them: `{ok, len, head}` or
+        /// `{ok: false, error}`.
+        #[$crate::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::wasm_bindgen)]
+        pub fn verify_chain(ops_json: &str) -> String {
+            $crate::kit_registry::engine::Engine::<$dom>::verify_ops(ops_json)
+        }
+
         /// The folded op log plus command dispatch.
         #[$crate::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::wasm_bindgen)]
         pub struct Engine {
@@ -66,7 +73,21 @@ macro_rules! export_engine {
                 self.core.apply_ops(ops_json).map_err(|e| __kit_js_err(&e))
             }
 
-            /// Run a command without mutating the state: `{ops, output}`. `ctx_json` is
+            /// Fold ONE op (JSON) as a replica: `{status: "new" | "duplicate"}`.
+            pub fn apply(
+                &mut self,
+                op_json: &str,
+            ) -> Result<String, $crate::wasm_bindgen::JsError> {
+                self.core.apply(op_json).map_err(|e| __kit_js_err(&e))
+            }
+
+            /// The domain's derived views in one JSON document (`CommandSet::derive`).
+            pub fn derive(&self, ctx_json: &str) -> Result<String, $crate::wasm_bindgen::JsError> {
+                self.core.derive(ctx_json).map_err(|e| __kit_js_err(&e))
+            }
+
+            /// Run a command without mutating the state: `{ops, output}`; commands that need the server answer
+            /// `needs_server`. `ctx_json` is
             /// `{now, tz_offset_min, device, id_base}`.
             pub fn dispatch(
                 &self,
@@ -75,7 +96,7 @@ macro_rules! export_engine {
                 ctx_json: &str,
             ) -> Result<String, $crate::wasm_bindgen::JsError> {
                 self.core
-                    .dispatch(name, input_json, ctx_json)
+                    .dispatch_client(name, input_json, ctx_json)
                     .map_err(|e| __kit_js_err(&e))
             }
 

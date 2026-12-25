@@ -211,3 +211,18 @@ describe('Engine over the counter domain', () => {
     expect(NOON).toBeGreaterThan(0);
   });
 });
+
+describe('device surface of the server tiers', () => {
+  it('answers needs_server for prepare and commit commands and lists them as server only', async () => {
+    const e = await make({ now: clock().now });
+    const by = (n: string) => e.registry.find((c) => c.name === n);
+    expect(by('period_close_prepare')?.tier).toBe('prepare');
+    expect(by('period_close_approved')?.tier).toBe('commit');
+    expect(by('period_close_approved')?.server_only).toBe(true);
+    expect(by('counter_incr')?.server_only).toBe(false);
+    await expect(e.call('period_close_prepare', { label: '2026-12' })).rejects.toMatchObject({
+      code: 'needs_server',
+    });
+    expect(e.opCount).toBe(0);
+  });
+});

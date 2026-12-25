@@ -13,6 +13,31 @@ export class Engine {
         wasm.__wbg_engine_free(ptr, 0);
     }
     /**
+     * Fold ONE op (JSON) as a replica: `{status: "new" | "duplicate"}`.
+     * @param {string} op_json
+     * @returns {string}
+     */
+    apply(op_json) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const ptr0 = passStringToWasm0(op_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.engine_apply(this.__wbg_ptr, ptr0, len0);
+            var ptr2 = ret[0];
+            var len2 = ret[1];
+            if (ret[3]) {
+                ptr2 = 0; len2 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
      * Fold a JSON array of ops; returns `{applied, duplicates, errors}`.
      * @param {string} ops_json
      * @returns {string}
@@ -38,7 +63,33 @@ export class Engine {
         }
     }
     /**
-     * Run a command without mutating the state: `{ops, output}`. `ctx_json` is
+     * The domain's derived views in one JSON document (`CommandSet::derive`).
+     * @param {string} ctx_json
+     * @returns {string}
+     */
+    derive(ctx_json) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const ptr0 = passStringToWasm0(ctx_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.engine_derive(this.__wbg_ptr, ptr0, len0);
+            var ptr2 = ret[0];
+            var len2 = ret[1];
+            if (ret[3]) {
+                ptr2 = 0; len2 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
+     * Run a command without mutating the state: `{ops, output}`; commands that need the server answer
+     * `needs_server`. `ctx_json` is
      * `{now, tz_offset_min, device, id_base}`.
      * @param {string} name
      * @param {string} input_json
@@ -244,6 +295,27 @@ export function registry() {
         return getStringFromWasm0(ret[0], ret[1]);
     } finally {
         wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
+ * Verify the sealed hash chain of a JSON array of ops without loading them: `{ok, len, head}` or
+ * `{ok: false, error}`.
+ * @param {string} ops_json
+ * @returns {string}
+ */
+export function verify_chain(ops_json) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(ops_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.verify_chain(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
     }
 }
 

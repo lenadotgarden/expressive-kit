@@ -133,6 +133,10 @@ export interface CommandMap {
   counter_delete: { scope: 'write'; input: CounterRef; output: DeleteOut };
   /** Close a period: seal the totals of all counters in the hash chain. Server only, immutable, cannot be undone. */
   period_close: { scope: 'admin'; input: CloseIn; output: PeriodCard };
+  /** Preview closing a period and get a confirmation (valid ten minutes, bound to this input). Writes nothing. A caller without commit rights gets an approval_url for a person. */
+  period_close_prepare: { scope: 'admin'; input: CloseIn; output: PeriodCard };
+  /** Close the period prepared by `period_close_prepare`: pass its `confirmation_id`. Single use, needs commit rights, sealed and immutable. */
+  period_close_approved: { scope: 'admin'; input: CloseIn; output: PeriodCard };
   /** The closed periods in chain order with their hashes. */
   period_list: { scope: 'read'; input: EmptyIn; output: PeriodsOut };
   /** Re-verify the sealed hash chain from scratch. */
@@ -153,6 +157,8 @@ export const COMMAND_SCOPES: Readonly<Record<CommandName, 'read' | 'write' | 'ad
   counter_undo: 'write',
   counter_delete: 'write',
   period_close: 'admin',
+  period_close_prepare: 'admin',
+  period_close_approved: 'admin',
   period_list: 'read',
   ledger_verify: 'read',
 };

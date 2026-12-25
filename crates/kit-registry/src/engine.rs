@@ -197,7 +197,7 @@ impl<D: CommandSet> Engine<D> {
         input_json: &str,
         ctx_json: &str,
     ) -> Result<String, ApiError> {
-        let text = self.dispatch(name, input_json, ctx_json)?;
+        let text = self.dispatch_client(name, input_json, ctx_json)?;
         let v: Value =
             serde_json::from_str(&text).map_err(|e| ApiError::bad_json("outcome", &e))?;
         let ops = v.get("ops").cloned().unwrap_or_else(|| json!([]));
