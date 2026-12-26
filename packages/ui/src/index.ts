@@ -58,7 +58,7 @@ export {
 } from './motion/settings.svelte';
 // motion
 export * from './motion/spring';
-export { viewTransition } from './motion/view-transition';
+export { afterTransition, viewTransition } from './motion/view-transition';
 export { animateSpring, tokenDuration, whenDone } from './motion/waapi';
 export { computePosition, type Placement } from './overlay/floating';
 export { openOverlay, overlayDepth, settleOverlays } from './overlay/history';

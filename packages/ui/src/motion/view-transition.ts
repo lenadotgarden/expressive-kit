@@ -49,3 +49,21 @@ export async function viewTransition(
     opts.onfinished?.();
   }
 }
+
+/**
+ * Run `cb` in a task of its own once the screen change on show has painted: after the active View Transition has
+ * finished (or, without one, after the next frame). Heavy work started by a screen change (recomputing the queries of
+ * the tab that came back) belongs here, never in the transition's update callback: the page is frozen until it returns.
+ */
+export function afterTransition(cb: () => void): void {
+  const later = () => {
+    if (typeof requestAnimationFrame === 'undefined') setTimeout(cb, 0);
+    else requestAnimationFrame(() => setTimeout(cb, 0));
+  };
+  const vt =
+    typeof document === 'undefined'
+      ? undefined
+      : (document as { activeViewTransition?: { finished: Promise<unknown> } }).activeViewTransition;
+  if (vt) void vt.finished.then(later, later);
+  else later();
+}
