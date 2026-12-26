@@ -8,7 +8,8 @@ Versioning and moving an app to a new kit version.
 
 - Tags are `kit-vX.Y.Z`. An app pins the submodule `vendor/kit` to a commit (normally a tag) and bumps it in one pull
   request that must pass the app's CI.
-- 0.1.x is a patch line: no public API change, no wire or persisted format change.
+- 0.1.x is a patch line: no breaking public API change (trait items are added with defaults), no wire or persisted
+  format change. A security fix may change behaviour: it is listed in the section of its version.
 - Anything that changes a wire format (op JSON, REST or sync shapes), a persisted format (SQLite schema, token hashing,
   snapshot format) or a public Rust or TypeScript signature gets a minor bump (0.2.0) and an entry below.
 - Persisted formats change only with a migration. The kit's migrations are append-only `rusqlite_migration` steps
@@ -22,6 +23,52 @@ Versioning and moving an app to a new kit version.
 2. Read the section of this file for every version you skip.
 3. `cargo build`, `cargo test`, `npm run check`, then the app's end to end flow and its smoke test.
 4. Commit the submodule pointer together with the code changes the notes asked for.
+
+## 0.1.1 (security release)
+
+An app on 0.1.0 bumps the submodule with no code change unless one of these applies. Everything new in a trait has a
+default; no persisted format and no op wire format changes (the migration list above is unchanged).
+
+Behaviour changes (all security fixes; each one can bite a caller that relied on the old behaviour):
+
+- **Pairing is human only.** `POST /api/v1/pair` answers 403 to an agent or integration token and to a human token
+  without `can_commit`. The claimed token is `write` at most, keeps the creator's entity limit and is refused when the
+  creator has been revoked or has expired. Lilac: its app token is a human token that may commit, so nothing changes
+  for it; an agent that paired devices must stop.
+- **`POST /api/v1/tokens` needs a human administrator** (an agent token with the admin scope no longer mints).
+- **Default Host allow-list is loopback** (`127.0.0.1`, `localhost`, `[::1]`, any port). Before, an empty list allowed
+  every Host. `serve` refuses to listen on a non-loopback address with an empty list. Set `<PREFIX>_ALLOWED_HOSTS` (Lilac
+  already does on garden).
+- **Failed-authentication limiter:** over the budget, a request with a valid token is served; the 429 now answers
+  bad or missing tokens only.
+- **Idempotency on confirm commands** compares the body the client sent. A client that replays a confirm with the same
+  key and a different body now gets `idempotency_conflict`.
+- **Text policy:** control characters (C0 except tab, newline and carriage return, DEL, C1, bidi overrides and isolates,
+  line and paragraph separators, BOM) are refused in every command input (`bad_input`, 422). Strings are capped at
+  100 000 characters unless the domain overrides `CommandSet::text_policy()`. Lilac: check that no note or journal text
+  needs more; override the policy if it does.
+- **`sync/pull`** returns only ops whose `entity_id` is in the token's entity list for a limited token (an unlimited
+  token sees everything, as before). **`sync/push`** refuses, for a limited token, ops without or with another
+  `entity_id`. Lilac never sets entity limits, so nothing changes for it.
+- **MCP:** tool descriptions end with a data notice, `instructions` get `ServerApp::DATA_NOTICE` appended, results carry
+  `_meta` (`untrusted`, `untrusted_paths`, `notice`). Prepare tools say to hand `approval_url` over.
+- **Logging:** `rmcp`, `hyper`, `hyper_util` and `h2` are capped at `info`.
+
+New items an app may use (all optional):
+
+| Item | What it is for |
+| ---- | -------------- |
+| `CommandSet::entity_access`, `filter_output`, `text_policy`, `kit_registry::EntityAccess`, `kit_registry::text` | per call entity resolution, list filtering, text limits |
+| `ServerApp::check_pushed_op` | which op kinds a given token may push (tier per kind) |
+| `ServerApp::PAIRED_TOKEN_TTL_MS`, `COMMIT_GRANT_TTL_MS` | token lifetimes (default: paired tokens never expire, grants 5 min) |
+| `ServerApp::UNTRUSTED_KEYS`, `DATA_NOTICE` | what the MCP surface marks as outside data |
+| `POST /api/v1/commit-grant`, `GET /api/v1/devices`, `DELETE /api/v1/devices/{id}` | step-up commits and sign-out from the app |
+| `Meta.at_rest`, `/readyz` `at_rest` | `plaintext` or `sqlcipher` |
+| `restore --min-generation --min-chain --mac-key-file --allow-rollback --revoke-tokens`, config `backup-mac-key-file` | backup rollback, truncation and forgery checks |
+| `kit_server::cli::restore_with`, `RestoreOpts` | the same from code (`restore` keeps its signature) |
+
+Migration notes for Lilac (when it moves to this kit): keep `PAIRED_TOKEN_TTL_MS` at `None` to keep paired devices
+as they are, or set 30 days like Tulip and add a re-pair prompt to the app; nothing else is required.
 
 ## 0.1.0 (first release)
 

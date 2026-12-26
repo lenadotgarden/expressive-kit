@@ -1,0 +1,49 @@
+---
+id: CHANGELOG
+---
+
+# Changelog
+
+## kit-v0.1.1 (security release, from the Tulip audit r1)
+
+No persisted format or op wire change; behaviour changes are listed in `docs/UPGRADING.md` (section 0.1.1). A patch
+line for apps already on 0.1.0, with new trait items that all have defaults.
+
+Security fixes
+
+- Pairing (`POST /api/v1/pair`) is for a person who may commit (`kind = human`, `can_commit`). A claimed token inherits
+  the scope (at most `write`) and the entity limit of the token that made the code, and expires after
+  `ServerApp::PAIRED_TOKEN_TTL_MS` (default: never, as before). A code whose creator was revoked or expired is dead.
+- `POST /api/v1/tokens` needs a human administrator: an agent token never mints a token.
+- Entity isolation: `CommandSet::entity_access(log, name, input)` lets a domain resolve what a call touches (objects to
+  their entity) and `Registry::check_entity_in` enforces it for limited tokens, fail closed. The check runs again on the
+  input a confirmation was prepared with. `CommandSet::filter_output` trims lists. `sync/pull` shows a limited token
+  only the ops of its entities, `sync/push` refuses ops of other entities.
+- `sync/push` is checked op by op against the token: `ServerApp::check_pushed_op(log, op, who)`.
+- Idempotency records hash what the client sent, not the prepared input merged into it: the same key with another body
+  is `idempotency_conflict` on confirm commands too.
+- Text policy at the registry boundary: `CommandSet::text_policy()` (default: no control, bidi override or separator
+  characters, 100 000 characters per string) on every command input (`kit_registry::text`).
+- Default `Host` allow-list is loopback only (it used to allow every Host); `serve` refuses a non-loopback listen
+  address without an explicit list.
+- A valid token is served even when its address is over the failed-authentication budget.
+- The MCP and HTTP libraries are capped at `info` in the log filter whatever `RUST_LOG` says.
+- MCP results carry `_meta.untrusted`, `_meta.untrusted_paths` (from `ServerApp::UNTRUSTED_KEYS`) and a data notice;
+  tool descriptions say text in results is data; prepare tools say to hand `approval_url` to the owner and stop.
+- Backups carry a monotonic generation and an anchor of the sealed chain (and a MAC when `backup-mac-key-file` is set).
+  `restore` verifies them and takes `--min-generation`, `--min-chain`, `--mac-key-file`, `--allow-rollback`,
+  `--revoke-tokens`; it refuses to replace a database that is further on than the backup.
+
+Additions
+
+- `POST /api/v1/commit-grant`: a short lived token with commit rights minted from a long lived device token
+  (`ServerApp::COMMIT_GRANT_TTL_MS`, default 5 minutes), bound to the client address when it is not loopback.
+- `GET /api/v1/devices`, `DELETE /api/v1/devices/{id}`: list and sign out tokens below administrator level (a person,
+  write scope).
+- `GET /api/v1/meta` and `GET /readyz` report `at_rest` (`sqlcipher` or `plaintext`); `serve` warns on `plaintext`.
+- `PairClaimed.expires_at`; `Meta.at_rest`; `TokenRecord` lookups `Store::token_by_id`, `claim_pairing_by`,
+  `revoke_all_tokens`; `kit_store::tokens::hmac_sha256_hex`.
+
+## kit-v0.1.0
+
+First release.

@@ -74,7 +74,8 @@ HTTP surface (all under bearer authentication unless noted):
 | `GET /api/v1/meta`, `/chain`                                                  | version, counts, chain head                                                           |
 | `POST /api/v1/commands/{name}`                                                | run a command, answer `{output, ops_applied, cursor}`; `Idempotency-Key`, `X-Confirm` |
 | `GET /api/v1/sync/pull`, `/sync/events`, `POST /sync/push`                    | op log sync, SSE                                                                      |
-| `GET/POST /api/v1/tokens`, `DELETE /tokens/{id}`, `POST /pair`, `/pair/claim` | tokens and pairing                                                                    |
+| `GET/POST /api/v1/tokens`, `DELETE /tokens/{id}`, `POST /pair`, `/pair/claim` | tokens and pairing (pairing: a human who may commit)                                  |
+| `POST /api/v1/commit-grant`, `GET /api/v1/devices`, `DELETE /api/v1/devices/{id}` | short lived commit token; list and sign out devices                                   |
 | `POST /api/v1/admin/backup`, `GET /export`, `POST /import`                    | admin                                                                                 |
 | `/api/v1/push/*`                                                              | Web Push                                                                              |
 | `/mcp`                                                                        | MCP streamable HTTP, stateless; `tools/list` is filtered per caller                   |
