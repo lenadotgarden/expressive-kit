@@ -69,12 +69,18 @@
     width: 240px;
     padding-inline: 16px;
   }
-  .menu {
-    display: flex;
-    padding-inline-start: 2px;
-  }
+  .menu,
   .top {
     display: flex;
+    /* collapsed: the menu button, the app mark and the action button share the axis of the item pills */
+    justify-content: center;
+  }
+  .rail[data-expanded='true'] .menu {
+    justify-content: flex-start;
+    padding-inline-start: 2px;
+  }
+  .rail[data-expanded='true'] .top {
+    justify-content: flex-start;
   }
   .items {
     display: flex;
