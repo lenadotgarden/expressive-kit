@@ -24,6 +24,19 @@ Versioning and moving an app to a new kit version.
 3. `cargo build`, `cargo test`, `npm run check`, then the app's end to end flow and its smoke test.
 4. Commit the submodule pointer together with the code changes the notes asked for.
 
+## 0.1.2 (web)
+
+No Rust, wire or persisted format change; no signature removed. Lilac and Fern: bump the pin, then
+
+- Use `afterTransition(cb)` (from `@kit/engine-loader` or `@kit/ui`) for any work that a screen change starts and that
+  can take more than a frame: do not run it in the `viewTransition` update callback.
+- `live(...)` queries of a hidden tab are recomputed after the tab is shown again, not during the transition. Code that
+  read a `live` value synchronously right after switching tab and expected it fresh must now wait one task (or call the
+  engine directly). A screen must cope with an empty first value (`value === undefined`) on its first mount inside a
+  transition; the empty state it already has for a loading engine is what shows.
+- `NavigationRail` (collapsed): no API change; items, menu and action buttons are now centred on one axis. Check any
+  app CSS that offset the menu button by hand and remove it.
+
 ## 0.1.1 (security release)
 
 An app on 0.1.0 bumps the submodule with no code change unless one of these applies. Everything new in a trait has a

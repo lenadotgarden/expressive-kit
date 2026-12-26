@@ -1,8 +1,21 @@
 ---
-id: CHANGELOG
----
+
+## id: CHANGELOG
 
 # Changelog
+
+## kit-v0.1.2 (web, from the Tulip round 6)
+
+No Rust change, no wire or persisted format change. Two additions to the TypeScript packages and one behaviour change of
+`bindApp().live` (see `docs/UPGRADING.md`, section 0.1.2).
+
+- `@kit/engine-loader` and `@kit/ui` export `afterTransition(cb)`: runs `cb` in a task of its own once the active View
+  Transition has finished (or after the next frame without one). Heavy work started by a screen change belongs there.
+- `bindApp().live`: a query of a tab that comes back after the state moved no longer recomputes inside the View
+  Transition update callback (the page was frozen until every query of the tab had run: 3.3 s on a large ledger). The
+  screen shows its last result at once and the query recomputes after the change has painted. A first run that mounts
+  inside a transition shows its empty state first.
+- `NavigationRail` collapsed: the menu button, the app mark and the action button share the axis of the item pills.
 
 ## kit-v0.1.1 (security release, from the Tulip audit r1)
 
