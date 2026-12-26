@@ -26,12 +26,13 @@ pub mod ctx;
 pub mod engine;
 pub mod model;
 pub mod registry;
+pub mod text;
 
 pub use catalog::{Catalog, CommandMeta, normalize_schema, schema_document};
 pub use ctx::{CtxEnv, OpCtx};
 pub use registry::{
-    Caller, CallerKind, CommandDef, CommandOutcome, CommandSet, Confirm, ExecOpts, Idempotency,
-    McpHints, Registry, Scope, SideEffect, Tier, schema_of,
+    Caller, CallerKind, CommandDef, CommandOutcome, CommandSet, Confirm, EntityAccess, ExecOpts,
+    Idempotency, McpHints, Registry, Scope, SideEffect, Tier, schema_of,
 };
 
 pub use kit_oplog::{CoreError, Result};

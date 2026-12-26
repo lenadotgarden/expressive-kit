@@ -160,6 +160,18 @@ impl CallerKind {
     }
 }
 
+/// Which entities a call touches, as resolved by the domain from the command and its input (see
+/// [`CommandSet::entity_access`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EntityAccess {
+    /// The call touches no entity (global data): any caller may make it.
+    Unscoped,
+    /// The call touches exactly these entities; a caller limited to some entities needs all of them.
+    Entities(Vec<kit_hlc::Id>),
+    /// The domain cannot tell which entity the call touches: a limited caller is refused (fail closed).
+    Unresolved,
+}
+
 /// The authenticated caller as the registry sees it (built from a token by the server).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller {
@@ -296,6 +308,36 @@ pub trait CommandSet: Domain {
     /// The derived views the web app wants in one call (the wasm `derive()` export). Default: `null`.
     fn derive(_log: &OpLog<Self>, _ctx: &Self::Ctx) -> Value {
         Value::Null
+    }
+
+    /// Which entities the call `name` with `input` touches. Only consulted for a caller limited to some entities.
+    /// The default keeps the historical rule (an `entity_scoped` command names its entity in `entity_id`, every other
+    /// command is global); a domain with several entities overrides it and resolves ids of objects to their entity,
+    /// answering [`EntityAccess::Unresolved`] when it cannot.
+    fn entity_access(_log: &OpLog<Self>, name: &str, input: &Value) -> EntityAccess {
+        let scoped = Self::commands()
+            .iter()
+            .any(|c| c.name == name && c.entity_scoped);
+        if !scoped {
+            return EntityAccess::Unscoped;
+        }
+        match input
+            .get("entity_id")
+            .and_then(Value::as_str)
+            .and_then(|s| s.parse::<kit_hlc::Id>().ok())
+        {
+            Some(id) => EntityAccess::Entities(vec![id]),
+            None => EntityAccess::Unresolved,
+        }
+    }
+
+    /// Remove from the output of `name` what a caller limited to `allowed` entities may not see (lists that span
+    /// entities). Default: nothing.
+    fn filter_output(_name: &str, _allowed: &[kit_hlc::Id], _output: &mut Value) {}
+
+    /// Limits on the text of command inputs. Default: control characters refused, 100 000 characters per string.
+    fn text_policy() -> crate::text::TextPolicy {
+        crate::text::TextPolicy::default()
     }
 
     /// Convenience: [`CommandSet::make_ctx`] from raw host inputs.
@@ -581,6 +623,9 @@ impl<D: CommandSet> Registry<D> {
         ctx: &D::Ctx,
         input: Value,
     ) -> Result<CommandOutcome<D>> {
+        if let Err(p) = crate::text::check_value(&input, &D::text_policy()) {
+            return Err(CoreError::BadInput(format!("text refused at {p}")));
+        }
         let res = (def.handler)(log, ctx, input);
         // always drain: effects queued by a handler that then failed must not leak into the next call
         let effects = D::effects_of(ctx);
@@ -619,7 +664,7 @@ impl<D: CommandSet> Registry<D> {
     ) -> Result<CommandOutcome<D>> {
         let def = Self::get(name).ok_or_else(|| CoreError::UnknownCommand(name.to_owned()))?;
         Self::check_caller(def, caller)?;
-        Self::check_entity(def, caller, &input)?;
+        Self::check_entity_in(log, def, caller, &input)?;
         Self::run_def(def, log, ctx, input)
     }
 
@@ -690,6 +735,32 @@ impl<D: CommandSet> Registry<D> {
                 command: def.name.to_owned(),
                 required: "an entity the token is allowed to use".to_owned(),
             })
+        }
+    }
+
+    /// Entity scope with the domain's resolution ([`CommandSet::entity_access`]): a caller limited to some entities may
+    /// only make calls that touch those entities, and a call whose entity cannot be resolved is refused.
+    pub fn check_entity_in(
+        log: &OpLog<D>,
+        def: &CommandDef<D, D::Ctx>,
+        caller: &Caller,
+        input: &Value,
+    ) -> Result<()> {
+        if caller.entities.is_empty() {
+            return Ok(());
+        }
+        let denied = || CoreError::Forbidden {
+            command: def.name.to_owned(),
+            required: "an entity the token is allowed to use".to_owned(),
+        };
+        match D::entity_access(log, def.name, input) {
+            EntityAccess::Unscoped => Ok(()),
+            EntityAccess::Entities(v)
+                if !v.is_empty() && v.iter().all(|e| caller.entities.contains(e)) =>
+            {
+                Ok(())
+            }
+            EntityAccess::Entities(_) | EntityAccess::Unresolved => Err(denied()),
         }
     }
 
