@@ -654,27 +654,34 @@ pub async fn pair_claim<D: ServerApp>(
             if code.len() != 16 {
                 return Ok(None);
             }
-            let Some(by) = i.store().claim_pairing_by(&code_hash, now)? else {
+            // validate the creator BEFORE consuming the code: a refused claim must leave it usable
+            let Some(by) = i.store().pairing_creator(&code_hash, now)? else {
                 return Ok(None);
             };
             // the new device never has more than the token that paired it: scope, commit right and entity limit are
-            // inherited, and the token expires when the app says so
-            let parent = i.store().token_by_id(by)?;
-            let Some(p) = parent.filter(|p| {
-                p.revoked_at.is_none()
-                    && p.expires_at.is_none_or(|e| e > now)
-                    && p.kind == kit_registry::CallerKind::Human
-                    && p.can_commit
-            }) else {
-                return Ok(None);
+            // inherited, and the token expires when the app says so. Creator 0 is the operator (`pair` on the
+            // command line, who owns the data directory): a person with write scope, commit right, no entity limit.
+            let (scope, entities) = if by == 0 {
+                (Scope::Write, Vec::new())
+            } else {
+                let parent = i.store().token_by_id(by)?;
+                let Some(p) = parent.filter(|p| {
+                    p.revoked_at.is_none()
+                        && p.expires_at.is_none_or(|e| e > now)
+                        && p.kind == kit_registry::CallerKind::Human
+                        && p.can_commit
+                }) else {
+                    return Ok(None);
+                };
+                (Scope::Write.min(p.scope), p.entities)
             };
-            let mut t = kit_store::NewToken::human(
-                &format!("{name} (paired)"),
-                Scope::Write.min(p.scope),
-                &token_hash,
-                now,
-            );
-            t.entities = p.entities;
+            // consume it now; a concurrent claim that won the race leaves nothing for us
+            if i.store().claim_pairing_by(&code_hash, now)?.is_none() {
+                return Ok(None);
+            }
+            let mut t =
+                kit_store::NewToken::human(&format!("{name} (paired)"), scope, &token_hash, now);
+            t.entities = entities;
             t.expires_at = D::PAIRED_TOKEN_TTL_MS.map(|ms| now + ms);
             Ok(Some(i.store().create_token_with(&t)?))
         })

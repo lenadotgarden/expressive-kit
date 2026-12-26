@@ -24,6 +24,17 @@ Versioning and moving an app to a new kit version.
 3. `cargo build`, `cargo test`, `npm run check`, then the app's end to end flow and its smoke test.
 4. Commit the submodule pointer together with the code changes the notes asked for.
 
+## 0.1.3 (pairing fix)
+
+No wire, persisted format or signature change. Bump the pin; no code change is needed.
+
+- Lilac has the same bug if it pulls 0.1.1 or 0.1.2: a link made with `<app> pair` on the server fails with
+  "this pairing code is unknown, expired or already used" and the code is burned. Links made so far must be
+  re-created after the bump.
+- Operator codes (`created_by = 0`) now yield a human `write` token that may commit and has no entity limit.
+- A claim that is refused (creator revoked, expired, agent, no commit right) leaves the code unused.
+- New `Store::pairing_creator(sha256, now)` (read only). `claim_pairing_by` is unchanged.
+
 ## 0.1.2 (web)
 
 No Rust, wire or persisted format change; no signature removed. Lilac and Fern: bump the pin, then

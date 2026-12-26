@@ -271,3 +271,83 @@ async fn default_hosts_are_loopback_and_a_valid_token_is_not_locked_out() {
         .await;
     assert_eq!(r.status, 200, "{}", r.text());
 }
+
+/// 0.1.3: a code made by the operator (`pair` on the command line, created_by 0) is claimable: the new device is a
+/// person with write scope, may commit, has no entity limit and expires like any paired token. 0.1.1 looked up a
+/// token for creator 0, found none and burned the code.
+#[tokio::test]
+async fn an_operator_code_from_the_cli_is_claimable() {
+    use kit_store::tokens::hash_token;
+    let h = Harness::new();
+    let code = "abcd1234efgh5678";
+    // what `cli::pair` stores
+    h.app
+        .store()
+        .create_pairing(&hash_token(code), 0, NOW, NOW + 86_400_000)
+        .unwrap();
+    let r = claim(&h, code).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let rec = h
+        .app
+        .store()
+        .token_by_id(r.json()["token_id"].as_i64().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(rec.scope, kit_registry::Scope::Write);
+    assert_eq!(rec.kind, kit_registry::CallerKind::Human);
+    assert!(rec.can_commit);
+    assert!(rec.entities.is_empty());
+    assert_eq!(rec.expires_at, None, "counter keeps the kit default ttl");
+    let token = r.json()["token"].as_str().unwrap().to_owned();
+    assert_eq!(h.get("/api/v1/sync/pull?after=0", &token).await.status, 200);
+    assert_eq!(h.get("/api/v1/tokens", &token).await.status, 403);
+    assert_eq!(claim(&h, code).await.status, 401, "single use");
+}
+
+/// 0.1.3: a code whose creator may no longer pair (revoked, expired, agent, no commit right, unknown id) is refused
+/// and stays unused: the failed check must not consume it.
+#[tokio::test]
+async fn a_refused_claim_does_not_burn_the_code() {
+    use kit_registry::{CallerKind, Scope};
+    use kit_store::NewToken;
+    use kit_store::tokens::{generate_token, hash_token};
+    let h = Harness::new();
+    let mk = |kind: CallerKind, can_commit: bool| {
+        let s = generate_token("cnt_");
+        let mut t = NewToken::human("t", Scope::Write, &hash_token(&s), NOW);
+        t.kind = kind;
+        t.can_commit = can_commit;
+        h.app.store().create_token_with(&t).unwrap().id
+    };
+    let cases = [
+        ("agent0000000001a", mk(CallerKind::Agent, false)),
+        ("nocommit00000001", mk(CallerKind::Human, false)),
+        ("unknown000000001", 987_654),
+    ];
+    for (code, by) in cases {
+        h.app
+            .store()
+            .create_pairing(&hash_token(code), by, NOW, NOW + 300_000)
+            .unwrap();
+        assert_eq!(claim(&h, code).await.status, 401, "{code}");
+        // still unused: it can be consumed once
+        assert!(
+            h.app.store().claim_pairing(&hash_token(code), NOW).unwrap(),
+            "{code} was burned by a refused claim"
+        );
+    }
+    // revoked creator
+    let by = mk(CallerKind::Human, true);
+    h.app
+        .store()
+        .create_pairing(&hash_token("revoked000000001"), by, NOW, NOW + 300_000)
+        .unwrap();
+    h.app.store().revoke_token(by, NOW).unwrap();
+    assert_eq!(claim(&h, "revoked000000001").await.status, 401);
+    assert!(
+        h.app
+            .store()
+            .claim_pairing(&hash_token("revoked000000001"), NOW)
+            .unwrap()
+    );
+}

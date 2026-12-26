@@ -4,6 +4,20 @@
 
 # Changelog
 
+## kit-v0.1.3 (pairing fix)
+
+No wire or persisted format change.
+
+- Fix: a pairing code made on the command line (`pair`, `created_by = 0`, the operator) could never be claimed since
+  0.1.1: the claim looked up a token for creator 0, found none, answered "unknown, expired or already used" and had
+  already consumed the code. Creator 0 now means the operator: the new device is a person (`human`) with `write`
+  scope, may commit, has no entity limit, and expires after `ServerApp::PAIRED_TOKEN_TTL_MS`.
+- Fix: a refused claim no longer consumes the code. The creator is checked first (`Store::pairing_creator`, read only)
+  and the code is marked used only once the token can be minted.
+- Unchanged (0.1.1 protections): an agent or non-committing token still cannot create a code, and a code made by a
+  token is claimed with at most that token's scope and entity limit; a revoked or expired creator makes the code dead.
+- Apps on 0.1.1 or 0.1.2 that hand out links with `pair` (Tulip, Lilac) must bump.
+
 ## kit-v0.1.2 (web, from the Tulip round 6)
 
 No Rust change, no wire or persisted format change. Two additions to the TypeScript packages and one behaviour change of

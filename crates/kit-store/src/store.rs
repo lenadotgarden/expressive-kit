@@ -998,6 +998,19 @@ impl Store {
         })
     }
 
+    /// The creator (token id, 0 for the operator) of a code that can still be claimed, without consuming it.
+    pub fn pairing_creator(&self, sha256: &str, now: i64) -> Result<Option<i64>> {
+        self.with_reader(|c| {
+            Ok(c.query_row(
+                "SELECT created_by FROM pairing_codes \
+                 WHERE sha256 = ?1 AND used_at IS NULL AND expires_at > ?2",
+                params![sha256, now],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?)
+        })
+    }
+
     /// Codes that can still be claimed (bounds what one token may leave lying around).
     pub fn pairing_active(&self, now: i64) -> Result<i64> {
         self.with_reader(|c| {
