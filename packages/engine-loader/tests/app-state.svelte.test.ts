@@ -73,6 +73,10 @@ describe('live()', () => {
     expect(q.value).toBe(0); // the last result, not a half-updated one
     on = true;
     flushSync();
+    expect(q.value).toBe(0); // it shows what it had at once: the recompute runs after the screen change has painted
+    expect(calls).toBe(1);
+    await new Promise((r) => setTimeout(r, 60));
+    flushSync();
     expect(q.value).toBe(2);
     expect(calls).toBe(2);
     on = false;

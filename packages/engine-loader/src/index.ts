@@ -3,6 +3,7 @@
 export {
   type ActOptions,
   AppState,
+  afterTransition,
   attachEngine,
   type BindOptions,
   bindApp,

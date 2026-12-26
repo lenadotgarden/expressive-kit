@@ -89,6 +89,27 @@ export interface ActOptions {
   undoable?: boolean;
 }
 
+/**
+ * Run `cb` in a task of its own once the screen change on show has painted: after the active View Transition has
+ * finished (or, without one, after the next frame). Heavy work started by a screen change belongs here, never in the
+ * transition's update callback, where the page is frozen until it returns.
+ */
+export function afterTransition(cb: () => void): void {
+  const later = () => {
+    if (typeof requestAnimationFrame === 'undefined') setTimeout(cb, 0);
+    else requestAnimationFrame(() => setTimeout(cb, 0));
+  };
+  const vt =
+    typeof document === 'undefined'
+      ? undefined
+      : (document as { activeViewTransition?: { finished: Promise<unknown> } }).activeViewTransition;
+  if (vt) void vt.finished.then(later, later);
+  else later();
+}
+
+const inTransition = (): boolean =>
+  typeof document !== 'undefined' && !!(document as { activeViewTransition?: unknown }).activeViewTransition;
+
 /** Bind `live` and `act` to an app state. */
 export function bindApp<C extends CommandMap>(app: AppState<C>, opts: BindOptions) {
   let lastUndoable: OpWire | undefined;
@@ -112,7 +133,9 @@ export function bindApp<C extends CommandMap>(app: AppState<C>, opts: BindOption
     type R = { value: T | undefined; error: string | undefined };
     let last: R | undefined;
     // One run per state revision. It is only READ while the screen is on show, so a hidden screen neither
-    // recomputes nor re-subscribes; on return it recomputes only if the state really moved since.
+    // recomputes nor re-subscribes. When the screen comes back after the state moved, it shows what it had at once
+    // and recomputes in a task of its own after the screen change has painted (see `afterTransition`): the recompute
+    // of every query of a tab used to run inside the View Transition update callback, where the page is frozen.
     const computed = $derived.by((): R => {
       void app.revision;
       const e = app.engine;
@@ -123,9 +146,33 @@ export function bindApp<C extends CommandMap>(app: AppState<C>, opts: BindOption
         return { value: undefined, error: err instanceof Error ? err.message : String(err) };
       }
     });
+    let allowed = $state(-1);
+    let computedRev = -1;
+    let wasHidden = false;
+    let deferring = -1;
     const result = $derived.by((): R => {
-      if (active && !active() && last) return last;
+      const on = !active || active();
+      const rev = app.revision;
+      if (!on) {
+        wasHidden = true;
+        if (last) return last;
+      } else if (
+        allowed !== rev &&
+        ((wasHidden && last && rev !== computedRev) || (!last && inTransition()))
+      ) {
+        // a tab that comes back after the state moved, or a screen that mounts inside the View Transition (its
+        // first run): the screen paints with what it has (nothing, for a first run: its empty state) and fills in after
+        if (deferring !== rev) {
+          deferring = rev;
+          afterTransition(() => {
+            allowed = rev;
+          });
+        }
+        return last ?? { value: undefined, error: undefined };
+      }
       const next = computed;
+      computedRev = rev;
+      wasHidden = false;
       // Keep the identity of every part of the result that did not change so the screen does not re-render.
       if (last && next.value !== undefined && next.error === undefined && last.error === undefined) {
         const value = shareStructure(last.value, next.value);
