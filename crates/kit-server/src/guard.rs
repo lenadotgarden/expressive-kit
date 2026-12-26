@@ -229,7 +229,13 @@ pub fn origin_allowed(origin: &str, host: Option<&str>, allowed: &[String]) -> b
     }
 }
 
-/// Whether `host` (the `Host` header) is in the allow-list; an empty list allows everything.
+/// The names a browser uses for this machine itself; what an empty allow-list means.
+const LOOPBACK_HOSTS: &[&str] = &["127.0.0.1", "localhost", "[::1]", "::1"];
+
+/// Whether `host` (the `Host` header) is in the allow-list. An empty list means loopback only (`127.0.0.1`,
+/// `localhost`, `[::1]`, any port; and a request with no Host at all, which a browser never sends): a server that
+/// is reachable under another name needs that name in the list, and `serve` refuses to listen on a non-loopback
+/// address without one.
 pub fn host_allowed(host: Option<&str>, allowed: &[String]) -> bool {
     let allowed: Vec<&str> = allowed
         .iter()
@@ -237,7 +243,18 @@ pub fn host_allowed(host: Option<&str>, allowed: &[String]) -> bool {
         .filter(|a| !a.is_empty())
         .collect();
     if allowed.is_empty() {
-        return true;
+        let Some(host) = host.map(str::trim) else {
+            return true;
+        };
+        let bare = host
+            .rsplit_once(':')
+            .filter(|(h, p)| {
+                p.bytes().all(|b| b.is_ascii_digit())
+                    && !h.is_empty()
+                    && (!h.contains(':') || h.ends_with(']'))
+            })
+            .map_or(host, |(h, _)| h);
+        return LOOPBACK_HOSTS.iter().any(|a| a.eq_ignore_ascii_case(bare));
     }
     let Some(host) = host.map(str::trim) else {
         return false;
@@ -360,6 +377,11 @@ mod tests {
     fn host_allow_list() {
         let none: Vec<String> = vec![];
         assert!(host_allowed(None, &none));
+        assert!(host_allowed(Some("127.0.0.1:3160"), &none));
+        assert!(host_allowed(Some("localhost"), &none));
+        assert!(host_allowed(Some("[::1]:3160"), &none));
+        assert!(!host_allowed(Some("evil.example"), &none));
+        assert!(!host_allowed(Some("127.0.0.1.evil.example:80"), &none));
         let list = vec!["Garden.ts.net".to_owned(), "127.0.0.1:3160".to_owned()];
         assert!(host_allowed(Some("garden.ts.net"), &list));
         assert!(host_allowed(Some("garden.ts.net:443"), &list));

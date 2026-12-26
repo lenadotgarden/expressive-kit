@@ -67,6 +67,8 @@ pub struct Meta {
     pub device_id: String,
     /// Time zone used for "today".
     pub timezone: String,
+    /// Whether the application encrypts the database file: `sqlcipher` or `plaintext`.
+    pub at_rest: String,
     /// The https address of this server when it has one (`LILAC_PUBLIC_HTTPS_URL`), for pages opened over http.
     pub public_https_url: Option<String>,
 }
@@ -196,8 +198,10 @@ pub struct PairClaimed {
     pub token: String,
     /// Row id of the token (see `GET /api/v1/tokens`).
     pub token_id: i64,
-    /// Granted scope (always `write`).
+    /// Granted scope (`write`, or less when the token that created the code had less).
     pub scope: Scope,
+    /// When the token stops working (ms since the epoch), `null` for a token that does not expire. Re-pair before.
+    pub expires_at: Option<i64>,
 }
 
 /// `GET /api/v1/export` document.
@@ -274,6 +278,7 @@ pub async fn healthz<D: ServerApp>(State(app): State<AppState<D>>) -> Response {
 pub async fn meta<D: ServerApp>(State(app): State<AppState<D>>) -> ApiResult<Json<Meta>> {
     let device = app.device().to_string();
     let tz = app.0.config.timezone.clone();
+    let at_rest = app.0.at_rest().to_owned();
     let https = app
         .0
         .config
@@ -290,6 +295,7 @@ pub async fn meta<D: ServerApp>(State(app): State<AppState<D>>) -> ApiResult<Jso
             cursor: i.store().cursor()?,
             device_id: device,
             timezone: tz,
+            at_rest,
             public_https_url: https,
         }))
     })
@@ -329,7 +335,7 @@ pub async fn sync_push<D: ServerApp>(
             "`ops` must be an array",
         ));
     };
-    let r = app.ingest_pushed(ops).await?;
+    let r = app.ingest_pushed(&auth, ops).await?;
     Ok(Json(PushResponse {
         accepted: r.accepted,
         duplicates: r.duplicates,
@@ -352,11 +358,17 @@ pub async fn sync_pull<D: ServerApp>(
     auth.require(Scope::Read)?;
     let limit = q.limit.unwrap_or(PULL_DEFAULT).clamp(1, PULL_MAX);
     let after = q.after.max(0);
+    // a token limited to some entities only sees the ops of those entities (an op without entity is not shown);
+    // the cursor still advances over what was filtered out
+    let only = auth.entities.clone();
     app.blocking(move |i| {
         let mut rows = i.store().ops_after::<Payload<D>>(after, limit + 1)?;
         let has_more = rows.len() > limit;
         rows.truncate(limit);
         let next_cursor = rows.last().map_or(after, |r| r.seq);
+        if !only.is_empty() {
+            rows.retain(|r| r.op.entity_id.is_some_and(|e| only.contains(&e)));
+        }
         Ok(Json(PullResponse {
             ops: rows
                 .into_iter()
@@ -476,6 +488,7 @@ pub async fn tokens_create<D: ServerApp>(
     body: Bytes,
 ) -> ApiResult<(StatusCode, Json<TokenCreated>)> {
     auth.require(Scope::Admin)?;
+    require_human(&auth, "mint tokens")?;
     let req: TokenCreate = serde_json::from_value(parse_body(&body)?)
         .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "bad_input", e.to_string()))?;
     let name = req.name.trim().to_owned();
@@ -523,6 +536,13 @@ pub async fn pair_create<D: ServerApp>(
     body: Bytes,
 ) -> ApiResult<(StatusCode, Json<PairCreated>)> {
     auth.require(Scope::Write)?;
+    // a code turns into a token that can commit: only a person who may commit can hand one out
+    require_human(&auth, "create a pairing code")?;
+    if !auth.can_commit {
+        return Err(ApiError::forbidden(
+            "this token may not commit, so it may not pair a device that can",
+        ));
+    }
     let req: PairCreate = if body.iter().all(u8::is_ascii_whitespace) {
         PairCreate::default()
     } else {
@@ -631,15 +651,32 @@ pub async fn pair_claim<D: ServerApp>(
     let (code_hash, token_hash) = (hash_token(&code), hash_token(&secret));
     let rec = app
         .blocking(move |i| {
-            if code.len() != 16 || !i.store().claim_pairing(&code_hash, now)? {
+            if code.len() != 16 {
                 return Ok(None);
             }
-            Ok(Some(i.store().create_token(
+            let Some(by) = i.store().claim_pairing_by(&code_hash, now)? else {
+                return Ok(None);
+            };
+            // the new device never has more than the token that paired it: scope, commit right and entity limit are
+            // inherited, and the token expires when the app says so
+            let parent = i.store().token_by_id(by)?;
+            let Some(p) = parent.filter(|p| {
+                p.revoked_at.is_none()
+                    && p.expires_at.is_none_or(|e| e > now)
+                    && p.kind == kit_registry::CallerKind::Human
+                    && p.can_commit
+            }) else {
+                return Ok(None);
+            };
+            let mut t = kit_store::NewToken::human(
                 &format!("{name} (paired)"),
-                Scope::Write,
+                Scope::Write.min(p.scope),
                 &token_hash,
                 now,
-            )?))
+            );
+            t.entities = p.entities;
+            t.expires_at = D::PAIRED_TOKEN_TTL_MS.map(|ms| now + ms);
+            Ok(Some(i.store().create_token_with(&t)?))
         })
         .await?;
     let Some(rec) = rec else {
@@ -652,8 +689,177 @@ pub async fn pair_claim<D: ServerApp>(
     Ok(Json(PairClaimed {
         token: secret,
         token_id: rec.id,
-        scope: Scope::Write,
+        scope: rec.scope,
+        expires_at: rec.expires_at,
     }))
+}
+
+/// Fail with 403 unless the caller is a person (not an agent or an integration).
+fn require_human(auth: &AuthInfo, what: &str) -> ApiResult<()> {
+    if auth.kind == kit_registry::CallerKind::Human {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden(format!(
+            "only a person (a human token) may {what}"
+        )))
+    }
+}
+
+/// `POST /api/v1/commit-grant` response.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CommitGrant {
+    /// A short lived token with commit rights (shown once).
+    pub token: String,
+    /// Row id of the token (revocable).
+    pub token_id: i64,
+    /// When it stops working (ms since the epoch).
+    pub expires_at: i64,
+}
+
+/// Mint a short lived token with commit rights from a long lived device token (human, may commit). The grant has
+/// the same scope and entity limit, expires in minutes, and when the request comes from a known client address it is
+/// bound to it. A browser keeps the long lived token for reading and drafting and asks for a grant only to confirm.
+#[utoipa::path(post, path = "/api/v1/commit-grant", tag = "pairing", security(("bearer" = [])),
+    responses((status = 201, body = CommitGrant),
+              (status = 403, body = Problem, content_type = "application/problem+json")))]
+pub async fn commit_grant<D: ServerApp>(
+    State(app): State<AppState<D>>,
+    axum::Extension(auth): axum::Extension<AuthInfo>,
+    req: axum::extract::Request,
+) -> ApiResult<(StatusCode, Json<CommitGrant>)> {
+    auth.require(Scope::Write)?;
+    require_human(&auth, "ask for a commit grant")?;
+    if !auth.can_commit {
+        return Err(ApiError::forbidden("this token may not commit"));
+    }
+    let peer = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|c| c.0.ip());
+    let ip = crate::guard::client_ip(peer, req.headers());
+    let now = app.now();
+    let expires_at = now + D::COMMIT_GRANT_TTL_MS;
+    let secret = generate_token(D::TOKEN_PREFIX);
+    let hash = hash_token(&secret);
+    let (scope, entities, name) = (
+        auth.scope.min(Scope::Write),
+        auth.entities
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        format!("commit grant of #{}", auth.token_id),
+    );
+    let rec = app
+        .blocking(move |i| {
+            let mut t = kit_store::NewToken::human(&name, scope, &hash, now);
+            t.entities = entities;
+            t.expires_at = Some(expires_at);
+            // a loopback address is the reverse proxy, not the device: binding to it would mean nothing
+            if !ip.is_loopback() {
+                t.ip_allowlist = vec![ip.to_string()];
+            }
+            Ok(i.store().create_token_with(&t)?)
+        })
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(CommitGrant {
+            token: secret,
+            token_id: rec.id,
+            expires_at,
+        }),
+    ))
+}
+
+/// A device (a token that is not the bootstrap or an administrator) as listed to a person.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DeviceInfo {
+    /// Token id (for revocation).
+    pub id: i64,
+    /// Label.
+    pub name: String,
+    /// `human`, `agent` or `integration`.
+    pub kind: String,
+    /// Scope.
+    pub scope: Scope,
+    /// May commit.
+    pub can_commit: bool,
+    /// Creation time (ms).
+    pub created_at: i64,
+    /// Last use (ms).
+    pub last_used_at: Option<i64>,
+    /// Expiry (ms), if any.
+    pub expires_at: Option<i64>,
+    /// Revocation time (ms), if revoked.
+    pub revoked_at: Option<i64>,
+    /// This is the token that made the request.
+    pub current: bool,
+}
+
+/// List the devices and tokens below administrator level (a person with a paired device, write scope).
+#[utoipa::path(get, path = "/api/v1/devices", tag = "pairing", security(("bearer" = [])),
+    responses((status = 200, body = Vec<DeviceInfo>),
+              (status = 403, body = Problem, content_type = "application/problem+json")))]
+pub async fn devices_list<D: ServerApp>(
+    State(app): State<AppState<D>>,
+    axum::Extension(auth): axum::Extension<AuthInfo>,
+) -> ApiResult<Json<Vec<DeviceInfo>>> {
+    auth.require(Scope::Write)?;
+    require_human(&auth, "list devices")?;
+    let me = auth.token_id;
+    app.blocking(move |i| {
+        Ok(Json(
+            i.store()
+                .list_tokens()?
+                .into_iter()
+                .filter(|t| t.scope < Scope::Admin)
+                .map(|t| DeviceInfo {
+                    id: t.id,
+                    name: t.name,
+                    kind: t.kind.as_str().to_owned(),
+                    scope: t.scope,
+                    can_commit: t.can_commit,
+                    created_at: t.created_at,
+                    last_used_at: t.last_used_at,
+                    expires_at: t.expires_at,
+                    revoked_at: t.revoked_at,
+                    current: t.id == me,
+                })
+                .collect(),
+        ))
+    })
+    .await
+}
+
+/// Revoke a device or token below administrator level from the app ("sign out this phone"), the caller's own
+/// included. Administrator tokens are revoked with `DELETE /api/v1/tokens/{id}`.
+#[utoipa::path(delete, path = "/api/v1/devices/{id}", tag = "pairing", security(("bearer" = [])),
+    params(("id" = i64, Path, description = "Token id")),
+    responses((status = 200, description = "Revoked"),
+              (status = 403, body = Problem, content_type = "application/problem+json"),
+              (status = 404, body = Problem, content_type = "application/problem+json")))]
+pub async fn devices_revoke<D: ServerApp>(
+    State(app): State<AppState<D>>,
+    axum::Extension(auth): axum::Extension<AuthInfo>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::Write)?;
+    require_human(&auth, "revoke a device")?;
+    let now = app.now();
+    let done = app
+        .blocking(move |i| match i.store().token_by_id(id)? {
+            Some(t) if t.scope < Scope::Admin => Ok(i.store().revoke_token(id, now)?),
+            Some(_) => Err(ApiError::forbidden(
+                "an administrator token is revoked with an administrator token",
+            )),
+            None => Ok(false),
+        })
+        .await?;
+    if done {
+        Ok(Json(json!({"id": id, "revoked": true})))
+    } else {
+        Err(ApiError::not_found(format!("no active token with id {id}")))
+    }
 }
 
 /// Revoke a token (admin).
@@ -832,7 +1038,10 @@ pub async fn readyz<D: ServerApp>(State(app): State<AppState<D>>) -> Response {
     };
     (
         status,
-        Json(json!({"status": if ok { "ready" } else { "unavailable" }, "checks": checks})),
+        Json(
+            json!({"status": if ok { "ready" } else { "unavailable" }, "checks": checks,
+                    "at_rest": app.0.at_rest()}),
+        ),
     )
         .into_response()
 }

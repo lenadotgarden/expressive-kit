@@ -154,18 +154,14 @@ pub async fn require_auth<D: ServerApp>(
         .map(|c| c.0.ip());
     let ip = client_ip(peer, req.headers());
     let now = app.now();
-    if let Err(wait) = app.0.auth_guard.check(ip, now) {
-        let mut e = ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "rate_limited",
-            format!("too many failed authentication attempts, retry in {wait}s"),
-        );
-        if let Ok(v) = HeaderValue::from_str(&wait.to_string()) {
-            e.headers.push((header::RETRY_AFTER, v));
-        }
-        return e.into_response_();
-    }
+    // Over the failure budget an address is refused, unless the request carries a token that is valid: the owner's
+    // device must not be locked out by someone else's bad guesses from the same address (behind a proxy every client
+    // shares one). Valid tokens do not count as failures, and a refused guess costs one hash lookup.
+    let blocked = app.0.auth_guard.check(ip, now).err();
     let Some(secret) = bearer(req.headers()).map(str::to_owned) else {
+        if let Some(wait) = blocked {
+            return rate_limited_response(wait);
+        }
         app.0.auth_guard.record_failure(ip, now);
         return ApiError::unauthorized("unauthorized", "missing bearer token").into_response_();
     };
@@ -183,12 +179,27 @@ pub async fn require_auth<D: ServerApp>(
             next.run(req).await
         }
         Err(e) => {
+            if let Some(wait) = blocked {
+                return rate_limited_response(wait);
+            }
             if e.status == StatusCode::UNAUTHORIZED {
                 app.0.auth_guard.record_failure(ip, now);
             }
             e.into_response_()
         }
     }
+}
+
+fn rate_limited_response(wait: u64) -> Response {
+    let mut e = ApiError::new(
+        StatusCode::TOO_MANY_REQUESTS,
+        "rate_limited",
+        format!("too many failed authentication attempts, retry in {wait}s"),
+    );
+    if let Ok(v) = HeaderValue::from_str(&wait.to_string()) {
+        e.headers.push((header::RETRY_AFTER, v));
+    }
+    e.into_response_()
 }
 
 /// Whether `ip` matches one of the allow-list entries (exact addresses or CIDR blocks, v4 and v6).

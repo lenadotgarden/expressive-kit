@@ -50,12 +50,14 @@ pub struct Config {
     pub push_tick_seconds: u64,
     /// Accept any push endpoint URL (tests only: by default only the browsers' https push services).
     pub push_allow_any_endpoint: bool,
-    /// Host header allow-list (DNS rebinding guard). Empty = any Host. Applies to every route except `/healthz`.
+    /// Host header allow-list (DNS rebinding guard). Empty = loopback names only (`127.0.0.1`, `localhost`, `[::1]`). Applies to every route except `/healthz`.
     pub allowed_hosts: Vec<String>,
     /// The https address of this same server, advertised in `GET /api/v1/meta`.
     pub public_https_url: Option<String>,
     /// File holding the SQLCipher key (64 hex characters). Needs a build with the `sqlcipher` feature.
     pub key_file: Option<PathBuf>,
+    /// File holding the secret that signs the anchor stamped into every backup (`backup-mac-key-file`).
+    pub backup_mac_key_file: Option<PathBuf>,
     /// Name of a systemd credential holding the SQLCipher key (`$CREDENTIALS_DIRECTORY/<name>`).
     pub key_credential: Option<String>,
     /// Months of backups to keep one of (0 = only the newest `backup-keep`).
@@ -84,6 +86,7 @@ impl Default for Config {
             allowed_hosts: Vec::new(),
             public_https_url: None,
             key_file: None,
+            backup_mac_key_file: None,
             key_credential: None,
             backup_monthly: 0,
             no_push: false,
@@ -261,6 +264,12 @@ pub const OPTIONS: &[Opt] = &[
         help: "File holding the SQLCipher key, 64 hex characters (sqlcipher builds)",
     },
     Opt {
+        name: "backup-mac-key-file",
+        env: "BACKUP_MAC_KEY_FILE",
+        kind: Kind::Value,
+        help: "File holding a secret that signs each backup's anchor (generation, sealed chain head); restore --mac-key-file verifies it",
+    },
+    Opt {
         name: "key-credential",
         env: "KEY_CREDENTIAL",
         kind: Kind::Value,
@@ -345,6 +354,10 @@ impl Config {
                 }
                 "key-file" => {
                     c.key_file = Some(PathBuf::from(&raw)).filter(|p| !p.as_os_str().is_empty());
+                }
+                "backup-mac-key-file" => {
+                    c.backup_mac_key_file =
+                        Some(PathBuf::from(&raw)).filter(|p| !p.as_os_str().is_empty());
                 }
                 "key-credential" => {
                     c.key_credential = Some(raw.clone()).filter(|s| !s.is_empty());

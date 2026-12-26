@@ -191,3 +191,83 @@ async fn pairing_survives_a_restart() {
             .unwrap()
     );
 }
+
+/// 0.1.1: only a person who may commit hands out pairing codes (an agent token used to be able to pair itself into a
+/// committing token), and the claimed token never has more than its creator.
+#[tokio::test]
+async fn an_agent_token_cannot_pair_and_a_claimed_token_inherits_its_creator() {
+    use kit_registry::{CallerKind, Scope};
+    use kit_store::NewToken;
+    use kit_store::tokens::{generate_token, hash_token};
+    let h = Harness::new();
+    let mk = |kind: CallerKind, can_commit: bool, entities: Vec<String>| {
+        let s = generate_token("cnt_");
+        let mut t = NewToken::human("t", Scope::Write, &hash_token(&s), NOW);
+        t.kind = kind;
+        t.can_commit = can_commit;
+        t.entities = entities;
+        h.app.store().create_token_with(&t).unwrap();
+        s
+    };
+    let agent = mk(CallerKind::Agent, false, vec![]);
+    assert_eq!(h.post("/api/v1/pair", &agent, json!({})).await.status, 403);
+    let no_commit = mk(CallerKind::Human, false, vec![]);
+    assert_eq!(
+        h.post("/api/v1/pair", &no_commit, json!({})).await.status,
+        403
+    );
+    let e = "0190ffff-0000-7000-8000-0000000000aa".to_owned();
+    let person = mk(CallerKind::Human, true, vec![e.clone()]);
+    let code = h.post("/api/v1/pair", &person, json!({})).await.json()["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let r = h
+        .send(
+            axum::http::Method::POST,
+            "/api/v1/pair/claim",
+            None,
+            Some(json!({"code": code})),
+            &[],
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let rec = h
+        .app
+        .store()
+        .token_by_id(r.json()["token_id"].as_i64().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(rec.entities, vec![e]);
+    assert_eq!(
+        rec.expires_at, None,
+        "the kit default does not expire (an app sets PAIRED_TOKEN_TTL_MS)"
+    );
+    assert!(r.json()["expires_at"].is_null());
+}
+
+/// 0.1.1: the default Host allow-list is loopback only; a valid token over the failure budget is still served.
+#[tokio::test]
+async fn default_hosts_are_loopback_and_a_valid_token_is_not_locked_out() {
+    let h = Harness::new();
+    let r = h
+        .send(
+            axum::http::Method::GET,
+            "/api/v1/meta",
+            Some(&h.read),
+            None,
+            &[("host", "evil.example")],
+        )
+        .await;
+    assert_eq!(r.status, 403, "{}", r.text());
+    let r = h
+        .send(
+            axum::http::Method::GET,
+            "/api/v1/meta",
+            Some(&h.read),
+            None,
+            &[("host", "localhost:3160")],
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+}

@@ -39,13 +39,16 @@ async fn failed_auth_limiter_blocks_then_recovers() {
         let r = h.get("/api/v1/counters", "cnt_wrong").await;
         assert_eq!(r.status, 401);
     }
-    let r = h.get("/api/v1/counters", &h.write).await;
+    // over the budget a bad token is refused with a retry hint ...
+    let r = h.get("/api/v1/counters", "cnt_wrong").await;
     assert_eq!(r.status, 429, "{}", r.text());
     assert!(!r.header("retry-after").is_empty());
+    // ... but a valid token is still served (0.1.1: someone else's guesses do not lock the owner out)
+    assert_eq!(h.get("/api/v1/counters", &h.write).await.status, 200);
     // the window passes
     h.clock
         .fetch_add(61_000, std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(h.get("/api/v1/counters", &h.write).await.status, 200);
+    assert_eq!(h.get("/api/v1/counters", "cnt_wrong").await.status, 401);
 }
 
 #[tokio::test]

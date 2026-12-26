@@ -462,7 +462,7 @@ checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
 name = "counter-domain"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "kit-hlc",
  "kit-oplog",
@@ -476,7 +476,7 @@ dependencies = [
 
 [[package]]
 name = "counter-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -502,7 +502,7 @@ dependencies = [
 
 [[package]]
 name = "counter-wasm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "counter-domain",
  "kit-wasm-bindings",
@@ -1236,7 +1236,7 @@ dependencies = [
 
 [[package]]
 name = "kit-hlc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "schemars",
  "serde",
@@ -1247,7 +1247,7 @@ dependencies = [
 
 [[package]]
 name = "kit-oplog"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "kit-hlc",
  "proptest",
@@ -1261,7 +1261,7 @@ dependencies = [
 
 [[package]]
 name = "kit-registry"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "kit-hlc",
  "kit-oplog",
@@ -1274,7 +1274,7 @@ dependencies = [
 
 [[package]]
 name = "kit-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1315,7 +1315,7 @@ dependencies = [
 
 [[package]]
 name = "kit-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "kit-hlc",
  "kit-oplog",
@@ -1331,7 +1331,7 @@ dependencies = [
 
 [[package]]
 name = "kit-wasm-bindings"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "kit-registry",
  "wasm-bindgen",

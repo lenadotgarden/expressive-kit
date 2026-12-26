@@ -179,6 +179,36 @@ pub fn rotate(dir: &Path, prefix: &str, keep: usize) -> std::io::Result<(usize, 
     Ok((names.len() - excess, excess))
 }
 
+/// The anchor of a backup: its generation (monotonic, one more for every backup this database wrote), the length and
+/// head hash of the sealed chain at that moment. Stored in `meta` so that it travels inside the backup; a restore
+/// checks the backup against it (a truncated chain, an older generation than expected) and, when the operator keeps a
+/// secret (`backup-mac-key-file`), against a MAC of it that someone who can only write the offsite folder cannot make.
+fn stamp<D: ServerApp>(inner: &Inner<D>) -> ApiResult<()> {
+    let store = inner.store();
+    let generation = store
+        .meta_get("backup_generation")?
+        .and_then(|g| g.parse::<u64>().ok())
+        .unwrap_or(0)
+        + 1;
+    let (seq, hash) = inner.with_log(|l| {
+        let h = l.chain_head();
+        (h.seq, h.hash.clone())
+    });
+    let anchor = format!("{generation}|{seq}|{hash}");
+    store.meta_set("backup_generation", &generation.to_string())?;
+    store.meta_set("backup_anchor", &anchor)?;
+    let mac = match &inner.config.backup_mac_key_file {
+        Some(f) => {
+            let key = std::fs::read(f)
+                .map_err(|e| ApiError::internal(&format!("reading the backup MAC key: {e}")))?;
+            kit_store::tokens::hmac_sha256_hex(key.trim_ascii(), &anchor)
+        }
+        None => String::new(),
+    };
+    store.meta_set("backup_mac", &mac)?;
+    Ok(())
+}
+
 /// Write one backup and rotate (blocking).
 pub fn run_backup<D: ServerApp>(inner: &Inner<D>) -> ApiResult<BackupInfo> {
     run_backup_tagged(inner, None)
@@ -191,6 +221,7 @@ pub fn run_backup_tagged<D: ServerApp>(
 ) -> ApiResult<BackupInfo> {
     let dir = inner.config.backup_path();
     let created_at = inner.now();
+    stamp(inner)?;
     let mut path = dir.join(backup_file_name_tagged(D::NAME, created_at, tag));
     let mut bytes = inner.store().backup_verified(&path)?.bytes;
     if let Some(enc) = &inner.options.encryptor {

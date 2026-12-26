@@ -419,10 +419,16 @@ impl<D: ServerApp> AppState<D> {
             .map_err(|e| ApiError::internal(&e))?
     }
 
-    /// Ingest ops pushed by a device: counts against the rolling daily budget.
-    pub async fn ingest_pushed(&self, raw_ops: Vec<Value>) -> ApiResult<IngestReport> {
+    /// Ingest ops pushed by a device: counts against the rolling daily budget. The caller's token is checked op by
+    /// op: entity limits and the app's [`ServerApp::check_pushed_op`] policy (which kinds this token may produce).
+    pub async fn ingest_pushed(
+        &self,
+        auth: &AuthInfo,
+        raw_ops: Vec<Value>,
+    ) -> ApiResult<IngestReport> {
         let inner = self.0.clone();
-        tokio::task::spawn_blocking(move || inner.ingest_sync(raw_ops, true))
+        let auth = auth.clone();
+        tokio::task::spawn_blocking(move || inner.ingest_sync_as(raw_ops, true, Some(&auth)))
             .await
             .map_err(|e| ApiError::internal(&e))?
     }
@@ -489,6 +495,16 @@ impl<D: ServerApp> Inner<D> {
     /// Current time in ms.
     pub fn now(&self) -> i64 {
         (self.clock)()
+    }
+
+    /// Whether the application encrypts the database file: `sqlcipher` when a key is configured (a build without
+    /// SQLCipher refuses to open with one), else `plaintext`.
+    pub fn at_rest(&self) -> &'static str {
+        if self.config.key_file.is_some() || self.config.key_credential.is_some() {
+            "sqlcipher"
+        } else {
+            "plaintext"
+        }
     }
 
     /// The configured time zone.
@@ -646,7 +662,10 @@ impl<D: ServerApp> Inner<D> {
     ) -> ApiResult<Executed> {
         let name = def.name;
         Registry::<D::Domain>::check_caller(def, caller)?;
-        Registry::<D::Domain>::check_entity(def, caller, &input)?;
+        // a commit that consumes a confirmation names only its id: the entity is checked on the prepared input below
+        if !def.consumes_confirmation {
+            self.check_entities(def, caller, &input)?;
+        }
         self.charge_tier(auth.token_id, def.tier)?;
         if def.tier == Tier::Prepare {
             return self.prepare(def, caller, auth, input);
@@ -654,7 +673,10 @@ impl<D: ServerApp> Inner<D> {
         if def.tier == Tier::Read || !def.is_mutation() {
             let log = self.read_log();
             let ctx = <D::Domain as CommandSet>::ctx_from_env(&log, self.env(self.now()));
-            let out = Registry::<D::Domain>::dispatch(&log, &ctx, name, input)?;
+            let mut out = Registry::<D::Domain>::dispatch(&log, &ctx, name, input)?;
+            if !caller.entities.is_empty() {
+                <D::Domain as CommandSet>::filter_output(name, &caller.entities, &mut out.output);
+            }
             return Ok(Executed {
                 output: out.output,
                 ops_applied: vec![],
@@ -663,8 +685,12 @@ impl<D: ServerApp> Inner<D> {
         }
 
         let mut confirmation: Option<(String, Option<String>)> = None;
+        // what the client sent: the idempotency record is about this, not about the prepared input merged into it
+        let sent_hash = request_hash(name, &input);
         let input = if def.consumes_confirmation {
             let (merged, id, hash) = self.confirmation_input(name, &input)?;
+            // the stored input names the entity the confirmation is about: the caller must be allowed to use it
+            self.check_entities(def, caller, &merged)?;
             confirmation = Some((id, hash));
             merged
         } else {
@@ -675,7 +701,7 @@ impl<D: ServerApp> Inner<D> {
         self.catch_up_locked()?;
         self.ensure_room(1)?;
         let now = self.now();
-        let hash = request_hash(name, &input);
+        let hash = sent_hash;
         if let Some(key) = idem
             && let Some(rec) = self.store.idempotency_get(auth.token_id, key, now)?
         {
@@ -770,6 +796,21 @@ impl<D: ServerApp> Inner<D> {
             ops_applied: ids,
             cursor: res.cursor,
         })
+    }
+
+    /// Entity scope of one call (see [`CommandSet::entity_access`]).
+    fn check_entities(
+        &self,
+        def: &kit_registry::CommandDef<D::Domain, <D::Domain as CommandSet>::Ctx>,
+        caller: &kit_registry::Caller,
+        input: &Value,
+    ) -> ApiResult<()> {
+        if caller.entities.is_empty() {
+            return Ok(());
+        }
+        let log = self.read_log();
+        Registry::<D::Domain>::check_entity_in(&log, def, caller, input)?;
+        Ok(())
     }
 
     /// The input of a commit command that consumes a confirmation: the prepared input plus the id, after checking
@@ -1116,6 +1157,17 @@ impl<D: ServerApp> Inner<D> {
     /// `budgeted` ops come from a device push and count against the daily budget. Devices (and imports)
     /// can never append sealed ops: they are rejected with `sealed_forbidden`.
     pub fn ingest_sync(&self, raw_ops: Vec<Value>, budgeted: bool) -> ApiResult<IngestReport> {
+        self.ingest_sync_as(raw_ops, budgeted, None)
+    }
+
+    /// [`Inner::ingest_sync`] on behalf of a token: every op must also pass the token's entity limit and
+    /// [`ServerApp::check_pushed_op`] (`None` = the operator: import, CLI).
+    pub fn ingest_sync_as(
+        &self,
+        raw_ops: Vec<Value>,
+        budgeted: bool,
+        caller: Option<&AuthInfo>,
+    ) -> ApiResult<IngestReport> {
         if raw_ops.len() > MAX_OPS_PER_CALL {
             return Err(ApiError::new(
                 axum::http::StatusCode::PAYLOAD_TOO_LARGE,
@@ -1177,6 +1229,12 @@ impl<D: ServerApp> Inner<D> {
                         "an op with this id exists with different content".into(),
                     ),
                     None => {
+                        if let Some(who) = caller
+                            && let Err(e) = push_allowed::<D>(&log, &op, who)
+                        {
+                            reject(sid, e.code(), e.to_string());
+                            continue;
+                        }
                         if let Err(e) = <D::Domain as Domain>::validate(&log, &op, Origin::Client)
                             .and_then(|()| {
                                 <D::Domain as Domain>::validate_op(log.state(), &op, OpClass::Draft)
@@ -1282,6 +1340,22 @@ fn load_snapshot<D: ServerApp>(store: &Store) -> anyhow::Result<Option<(OpLog<D:
     }
     let log = OpLog::<D::Domain>::from_snapshot(&snap.bytes)?;
     Ok(Some((log, snap.seq)))
+}
+
+/// What a token may push: ops of its entities only (an op with no entity is refused to a limited token), then the
+/// app's own policy per op kind.
+fn push_allowed<D: ServerApp>(
+    log: &OpLog<D::Domain>,
+    op: &DOp<D>,
+    who: &AuthInfo,
+) -> Result<(), CoreError> {
+    if !who.entities.is_empty() && !op.entity_id.is_some_and(|e| who.entities.contains(&e)) {
+        return Err(CoreError::new(
+            "forbidden_entity",
+            "this token is limited to other entities than the one of this op",
+        ));
+    }
+    D::check_pushed_op(log, op, who)
 }
 
 fn rate_limited(wait_s: u64, what: &str) -> ApiError {

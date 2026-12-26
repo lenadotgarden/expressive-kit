@@ -188,7 +188,44 @@ pub fn backup_now<D: ServerApp>(cfg: &Config, out: Option<&Path>) -> Result<()> 
 }
 
 /// `restore <file> [--force]`: replace the database with a verified backup. The server must be stopped.
+/// What a restore is checked against besides the sealed chain (AUD-16: a backup can be an older one, a shorter one, or
+/// one a person who only writes the offsite folder made).
+#[derive(Debug, Clone, Default)]
+pub struct RestoreOpts {
+    /// Refuse a backup whose generation is lower (the operator noted the last one: the nightly job logs it).
+    pub min_generation: Option<u64>,
+    /// Refuse a backup whose sealed chain has fewer links.
+    pub min_chain_len: Option<u64>,
+    /// Secret that signs backup anchors (`backup-mac-key-file`): the MAC must be present and right.
+    pub mac_key_file: Option<PathBuf>,
+    /// Replace a database that holds more sealed links or a later generation than the backup.
+    pub allow_rollback: bool,
+    /// Revoke every token of the restored database (devices pair again): for a backup of uncertain provenance.
+    pub revoke_tokens: bool,
+}
+
+/// `restore <file> [--force]` with the default checks (warnings only for what needs the operator's notes).
 pub fn restore<D: ServerApp>(cfg: &Config, file: &Path, force: bool) -> Result<()> {
+    restore_with::<D>(cfg, file, force, &RestoreOpts::default())
+}
+
+/// Parse the anchor stamped into a backup: `generation|chain_seq|chain_hash`.
+fn parse_anchor(a: &str) -> Option<(u64, u64, String)> {
+    let mut p = a.splitn(3, '|');
+    Some((
+        p.next()?.parse().ok()?,
+        p.next()?.parse().ok()?,
+        p.next()?.to_owned(),
+    ))
+}
+
+/// [`restore`] with the rollback, truncation and authenticity checks of [`RestoreOpts`].
+pub fn restore_with<D: ServerApp>(
+    cfg: &Config,
+    file: &Path,
+    force: bool,
+    opts: &RestoreOpts,
+) -> Result<()> {
     anyhow::ensure!(file.is_file(), "{} is not a file", file.display());
     std::fs::create_dir_all(&cfg.data_dir)?;
     let db = cfg.db_path_for(D::NAME);
@@ -205,11 +242,116 @@ pub fn restore<D: ServerApp>(cfg: &Config, file: &Path, force: bool) -> Result<(
             .verify_chain::<Payload<D>>()
             .context("the sealed chain of the backup does not verify")?;
         eprintln!("sealed chain of the backup: {} links verified", chain.len);
+        let generation = s
+            .meta_get("backup_generation")?
+            .and_then(|g| g.parse::<u64>().ok());
+        let anchor = s.meta_get("backup_anchor")?;
+        eprintln!(
+            "backup generation {}; chain head {} ({} links)",
+            generation.map_or("unknown (a backup of an older version)".to_owned(), |g| g
+                .to_string()),
+            chain.head.hash,
+            chain.len
+        );
+        if let Some(min) = opts.min_generation {
+            anyhow::ensure!(
+                generation.is_some_and(|g| g >= min),
+                "this backup is older than generation {min}: refusing a rollback"
+            );
+        }
+        if let Some(min) = opts.min_chain_len {
+            anyhow::ensure!(
+                chain.len >= min,
+                "the sealed chain of this backup has {} links, {min} expected: refusing a truncated backup",
+                chain.len
+            );
+        }
+        // the anchor says how long the chain was when the backup was made: a chain cut after that is a forgery
+        match anchor.as_deref().and_then(parse_anchor) {
+            Some((g, seq, hash)) => {
+                anyhow::ensure!(
+                    Some(g) == generation,
+                    "the anchor and the generation of this backup disagree"
+                );
+                anyhow::ensure!(
+                    chain.len >= seq,
+                    "the sealed chain has {} links but the backup recorded {seq}: the backup was truncated",
+                    chain.len
+                );
+                let have: Option<String> = s.read(|c| {
+                    use rusqlite::OptionalExtension;
+                    Ok::<_, kit_store::Error>(
+                        c.query_row(
+                            "SELECT seal_hash FROM ops WHERE seal_seq = ?1",
+                            [i64::try_from(seq).unwrap_or(i64::MAX)],
+                            |r| r.get(0),
+                        )
+                        .optional()?,
+                    )
+                })?;
+                anyhow::ensure!(
+                    seq == 0 || have.as_deref() == Some(hash.as_str()),
+                    "the link {seq} of the chain is not the one the backup recorded: the backup was edited"
+                );
+            }
+            None => eprintln!(
+                "warning: this backup carries no anchor (written before backup generations): rollback and truncation cannot be detected"
+            ),
+        }
+        let mac = s.meta_get("backup_mac")?.filter(|m| !m.is_empty());
+        match (&opts.mac_key_file, mac, anchor) {
+            (Some(f), Some(m), Some(a)) => {
+                let key = std::fs::read(f).with_context(|| format!("reading {}", f.display()))?;
+                anyhow::ensure!(
+                    kit_store::tokens::hashes_equal(
+                        &kit_store::tokens::hmac_sha256_hex(key.trim_ascii(), &a),
+                        &m
+                    ),
+                    "the signature of this backup is wrong: it was not made by this server (or the key is not the right one)"
+                );
+                eprintln!("backup signature verified");
+            }
+            (Some(_), _, _) => {
+                bail!("a MAC key was given but this backup is not signed: refusing it")
+            }
+            (None, Some(_), _) => {
+                eprintln!("warning: this backup is signed; pass --mac-key-file to verify it");
+            }
+            (None, None, _) => eprintln!(
+                "warning: this backup is not signed (no backup-mac-key-file was set where it was made): its origin is not authenticated"
+            ),
+        }
+        if opts.revoke_tokens {
+            let k = s.revoke_all_tokens(system_clock()())?;
+            eprintln!("{k} tokens revoked: pair the devices again");
+        }
         s.optimize()?;
-        n
+        (n, generation, chain.len)
     };
+    let (ops, generation, chain_len) = ops;
     for suffix in ["-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{suffix}", staging.display()));
+    }
+    if db.exists()
+        && !opts.allow_rollback
+        && let Ok(old) = crate::app::open_store::<D>(cfg, &db)
+    {
+        {
+            let old_gen = old
+                .meta_get("backup_generation")
+                .ok()
+                .flatten()
+                .and_then(|g| g.parse::<u64>().ok());
+            let old_len = old.verify_chain::<Payload<D>>().map(|c| c.len).ok();
+            if old_len.is_some_and(|o| chain_len < o)
+                || old_gen.zip(generation).is_some_and(|(o, n)| n < o)
+            {
+                let _ = std::fs::remove_file(&staging);
+                bail!(
+                    "the database in place is further on than this backup (chain {old_len:?} links, generation {old_gen:?}): restoring would roll the books back; pass --allow-rollback if that is the intent"
+                );
+            }
+        }
     }
     if db.exists() {
         if !force {
@@ -342,10 +484,26 @@ pub async fn healthcheck(cfg: &Config, addr: Option<&str>) -> Result<()> {
     }
 }
 
+/// Whether a `host:port` listen address is a loopback one.
+fn listens_on_loopback(listen: &str) -> bool {
+    listen.parse::<std::net::SocketAddr>().map_or_else(
+        |_| listen.starts_with("localhost:"),
+        |a| a.ip().is_loopback(),
+    )
+}
+
 fn init_logging<D: ServerApp>(json: bool, extra: Option<crate::redact::Redactor>) {
     use crate::redact::{RedactingWriter, Redactor, compose, redact_tokens};
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+    let mut filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    // The MCP and HTTP libraries log whole requests and results (invoice text, amounts, names) at TRACE: whatever
+    // RUST_LOG says for everything else, they stay at info. `RUST_LOG=rmcp=trace` is not honoured either; a person
+    // debugging the transport edits this line.
+    for t in ["rmcp=info", "hyper=info", "hyper_util=info", "h2=info"] {
+        if let Ok(d) = t.parse() {
+            filter = filter.add_directive(d);
+        }
+    }
     let prefix = D::TOKEN_PREFIX;
     let tokens: Redactor = std::sync::Arc::new(move |l: &str| redact_tokens(prefix, l));
     let mut rules = vec![tokens];
@@ -401,6 +559,17 @@ pub async fn serve_with<D: ServerApp>(cfg: Config, opts: ServerOptions<D>) -> Re
         opts,
     )?;
     let router = crate::build_router_with(app.clone(), embedded);
+    anyhow::ensure!(
+        !cfg.allowed_hosts.iter().all(|h| h.trim().is_empty()) || listens_on_loopback(&cfg.listen),
+        "refusing to listen on {} without an allowed host list ({}_ALLOWED_HOSTS): name the Host values clients use",
+        cfg.listen,
+        D::ENV_PREFIX
+    );
+    if app.0.at_rest() == "plaintext" {
+        tracing::warn!(
+            "the database is not encrypted by the application (no SQLCipher key): its protection is the host disk encryption and file permissions"
+        );
+    }
     let listener = tokio::net::TcpListener::bind(&cfg.listen)
         .await
         .with_context(|| format!("binding {}", cfg.listen))?;
@@ -497,7 +666,12 @@ pub fn command_with<D: ServerApp>(extra: &[crate::options::ExtraCommand]) -> Com
             Command::new("restore")
                 .about("Replace the database with a verified backup (stop the server first)")
                 .arg(Arg::new("file").required(true).value_parser(clap::value_parser!(PathBuf)))
-                .arg(Arg::new("force").long("force").action(ArgAction::SetTrue)),
+                .arg(Arg::new("force").long("force").action(ArgAction::SetTrue))
+                .arg(Arg::new("min-generation").long("min-generation").value_parser(clap::value_parser!(u64)).help("refuse a backup of a lower generation"))
+                .arg(Arg::new("min-chain").long("min-chain").value_parser(clap::value_parser!(u64)).help("refuse a backup whose sealed chain is shorter"))
+                .arg(Arg::new("mac-key-file").long("mac-key-file").value_parser(clap::value_parser!(PathBuf)).help("verify the signature of the backup anchor"))
+                .arg(Arg::new("allow-rollback").long("allow-rollback").action(ArgAction::SetTrue).help("replace a database that is further on than the backup"))
+                .arg(Arg::new("revoke-tokens").long("revoke-tokens").action(ArgAction::SetTrue).help("revoke every token of the restored database")),
         )
         .subcommand(
             Command::new("export")
@@ -566,11 +740,18 @@ pub async fn run_with<D: ServerApp>(
         Some(("backup", a)) => {
             backup_now::<D>(&config, a.get_one::<PathBuf>("out").map(PathBuf::as_path))
         }
-        Some(("restore", a)) => restore::<D>(
+        Some(("restore", a)) => restore_with::<D>(
             &config,
             a.get_one::<PathBuf>("file")
                 .map_or(Path::new(""), PathBuf::as_path),
             a.get_flag("force"),
+            &RestoreOpts {
+                min_generation: a.get_one::<u64>("min-generation").copied(),
+                min_chain_len: a.get_one::<u64>("min-chain").copied(),
+                mac_key_file: a.get_one::<PathBuf>("mac-key-file").cloned(),
+                allow_rollback: a.get_flag("allow-rollback"),
+                revoke_tokens: a.get_flag("revoke-tokens"),
+            },
         ),
         Some(("export", a)) => {
             export::<D>(&config, a.get_one::<PathBuf>("out").map(PathBuf::as_path))
