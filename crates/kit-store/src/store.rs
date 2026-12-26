@@ -882,6 +882,18 @@ impl Store {
         })
     }
 
+    /// One token by row id (revoked rows included).
+    pub fn token_by_id(&self, id: i64) -> Result<Option<TokenRecord>> {
+        self.with_reader(|c| {
+            Ok(c.query_row(
+                &format!("SELECT {} FROM tokens WHERE id = ?1", Self::TOKEN_COLS),
+                [id],
+                Self::token_from_row,
+            )
+            .optional()?)
+        })
+    }
+
     /// All tokens, oldest first.
     pub fn list_tokens(&self) -> Result<Vec<TokenRecord>> {
         self.with_reader(|c| {
@@ -915,6 +927,17 @@ impl Store {
                 })
                 .optional()?;
             Ok(matches!(revoked, Some(None)))
+        })
+    }
+
+    /// Revoke every token that is still active (after restoring a backup of uncertain provenance: the devices pair
+    /// again). Returns how many.
+    pub fn revoke_all_tokens(&self, now: i64) -> Result<usize> {
+        self.with_writer(|c| {
+            Ok(c.execute(
+                "UPDATE tokens SET revoked_at = ?1 WHERE revoked_at IS NULL",
+                [now],
+            )?)
         })
     }
 
@@ -958,6 +981,20 @@ impl Store {
                 params![sha256, now],
             )?;
             Ok(n == 1)
+        })
+    }
+
+    /// [`Store::claim_pairing`] that also returns the id of the token that created the code (the claimed token
+    /// inherits at most its rights).
+    pub fn claim_pairing_by(&self, sha256: &str, now: i64) -> Result<Option<i64>> {
+        self.with_writer(|c| {
+            Ok(c.query_row(
+                "UPDATE pairing_codes SET used_at = ?2 \
+                 WHERE sha256 = ?1 AND used_at IS NULL AND expires_at > ?2 RETURNING created_by",
+                params![sha256, now],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?)
         })
     }
 
