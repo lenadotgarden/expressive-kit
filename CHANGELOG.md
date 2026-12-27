@@ -4,6 +4,19 @@
 
 # Changelog
 
+## kit-v0.1.4 (delegated commands, token update)
+
+No persisted format change (the `capabilities` column already exists).
+
+- `CommandDef::delegated("cap")`: an agent token holding `cap` may run that one command although it is commit tier (or
+  hands over to a human). Every other commit command stays refused to agents; integrations never get a delegation;
+  the command is hidden from MCP `tools/list` and refused with 403 for an agent without the capability. The catalog and
+  OpenAPI carry `delegated` / `x-kit-delegated`.
+- `CtxEnv.actor` / `OpCtx.actor` (`Actor { kind, token_id }`): handlers can apply stricter rails to agent callers. Default
+  is a human (devices, tests). Struct literals of `CtxEnv` need `actor: Actor::default()`.
+- CLI `token update --name <n> --capability a,b [--remove-capability c]` changes the capabilities of an active token in
+  place (its secret does not change) and writes a `token_update` access log row. `Store::set_token_capabilities`.
+
 ## kit-v0.1.3 (pairing fix)
 
 No wire or persisted format change.

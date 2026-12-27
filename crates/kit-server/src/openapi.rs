@@ -253,6 +253,9 @@ fn operation(
     if let Some(cap) = c.capability {
         op["x-kit-capability"] = json!(cap);
     }
+    if c.delegated {
+        op["x-kit-delegated"] = json!(true);
+    }
     if c.server_only {
         op["x-kit-server-only"] = json!(true);
     }

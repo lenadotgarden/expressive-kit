@@ -122,6 +122,57 @@ pub fn token_list<D: ServerApp>(cfg: &Config) -> Result<()> {
     Ok(())
 }
 
+/// `token update --name <n>`: change the capabilities of one active token in place (the secret does not change).
+/// `add` are added to the current ones, `remove` are dropped. Writes an access log row (`token_update`).
+pub fn token_update<D: ServerApp>(
+    cfg: &Config,
+    name: &str,
+    add: &[String],
+    remove: &[String],
+) -> Result<()> {
+    for c in add.iter().chain(remove) {
+        anyhow::ensure!(
+            !c.is_empty()
+                && c.len() <= 40
+                && c.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b":_-".contains(&b)),
+            "a capability is 1-40 characters of a-z, 0-9, ':', '_' or '-'"
+        );
+    }
+    let store = crate::app::open_store::<D>(cfg, &cfg.db_path_for(D::NAME))?;
+    let mut hits: Vec<_> = store
+        .list_tokens()?
+        .into_iter()
+        .filter(|t| t.revoked_at.is_none() && t.name == name)
+        .collect();
+    anyhow::ensure!(
+        hits.len() == 1,
+        "expected exactly one active token named `{name}`, found {}",
+        hits.len()
+    );
+    let t = hits.remove(0);
+    let mut caps = t.capabilities.clone();
+    caps.retain(|c| !remove.contains(c));
+    for c in add {
+        if !caps.contains(c) {
+            caps.push(c.clone());
+        }
+    }
+    caps.sort();
+    if !store.set_token_capabilities(t.id, &caps)? {
+        bail!("token #{} vanished", t.id);
+    }
+    store.access_log_append(system_clock()(), Some(t.id), "token_update", None, "ok")?;
+    eprintln!(
+        "token #{} `{}` ({}) capabilities now: [{}]",
+        t.id,
+        t.name,
+        t.kind.as_str(),
+        caps.join(", ")
+    );
+    Ok(())
+}
+
 /// `token revoke <id>`.
 pub fn token_revoke<D: ServerApp>(cfg: &Config, id: i64) -> Result<()> {
     let store = crate::app::open_store::<D>(cfg, &cfg.db_path_for(D::NAME))?;
@@ -646,6 +697,13 @@ pub fn command_with<D: ServerApp>(extra: &[crate::options::ExtraCommand]) -> Com
                 )
                 .subcommand(Command::new("list").about("List tokens"))
                 .subcommand(
+                    Command::new("update")
+                        .about("Change the capabilities of an active token in place (its secret stays)")
+                        .arg(Arg::new("name").long("name").required(true))
+                        .arg(Arg::new("capability").long("capability").value_delimiter(',').help("capability to add"))
+                        .arg(Arg::new("remove-capability").long("remove-capability").value_delimiter(',').help("capability to remove")),
+                )
+                .subcommand(
                     Command::new("revoke")
                         .about("Revoke a token by id")
                         .arg(Arg::new("id").required(true).value_parser(clap::value_parser!(i64))),
@@ -727,6 +785,20 @@ pub async fn run_with<D: ServerApp>(
         Some(("token", t)) => match t.subcommand() {
             Some(("create", a)) => token_create_with::<D>(&config, &token_request(a)?),
             Some(("list", _)) => token_list::<D>(&config),
+            Some(("update", a)) => {
+                let list = |k: &str| -> Vec<String> {
+                    a.get_many::<String>(k)
+                        .map(|v| v.cloned().collect())
+                        .unwrap_or_default()
+                };
+                let name = a.get_one::<String>("name").cloned().unwrap_or_default();
+                token_update::<D>(
+                    &config,
+                    &name,
+                    &list("capability"),
+                    &list("remove-capability"),
+                )
+            }
             Some(("revoke", a)) => {
                 token_revoke::<D>(&config, *a.get_one::<i64>("id").unwrap_or(&0))
             }

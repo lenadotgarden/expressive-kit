@@ -531,7 +531,12 @@ impl<D: ServerApp> Inner<D> {
     }
 
     fn env(&self, now: i64) -> CtxEnv {
+        self.env_for(now, kit_registry::Actor::default())
+    }
+
+    fn env_for(&self, now: i64, actor: kit_registry::Actor) -> CtxEnv {
         CtxEnv {
+            actor,
             now,
             tz_offset_min: self.tz_offset_min(now),
             device: self.device,
@@ -672,7 +677,10 @@ impl<D: ServerApp> Inner<D> {
         }
         if def.tier == Tier::Read || !def.is_mutation() {
             let log = self.read_log();
-            let ctx = <D::Domain as CommandSet>::ctx_from_env(&log, self.env(self.now()));
+            let ctx = <D::Domain as CommandSet>::ctx_from_env(
+                &log,
+                self.env_for(self.now(), actor_of(auth)),
+            );
             let mut out = Registry::<D::Domain>::dispatch(&log, &ctx, name, input)?;
             if !caller.entities.is_empty() {
                 <D::Domain as CommandSet>::filter_output(name, &caller.entities, &mut out.output);
@@ -716,7 +724,8 @@ impl<D: ServerApp> Inner<D> {
         }
         let outcome = {
             let log = self.read_log();
-            let ctx = <D::Domain as CommandSet>::ctx_from_env(&log, self.env(now));
+            let ctx =
+                <D::Domain as CommandSet>::ctx_from_env(&log, self.env_for(now, actor_of(auth)));
             Registry::<D::Domain>::dispatch(&log, &ctx, name, input)?
         };
         let effects = outcome.effects;
@@ -866,7 +875,8 @@ impl<D: ServerApp> Inner<D> {
         let now = self.now();
         let out = {
             let log = self.read_log();
-            let ctx = <D::Domain as CommandSet>::ctx_from_env(&log, self.env(now));
+            let ctx =
+                <D::Domain as CommandSet>::ctx_from_env(&log, self.env_for(now, actor_of(auth)));
             Registry::<D::Domain>::dispatch(&log, &ctx, def.name, input.clone())?
         };
         if !out.ops.is_empty() {
@@ -1368,4 +1378,12 @@ fn rate_limited(wait_s: u64, what: &str) -> ApiError {
         e.headers.push((axum::http::header::RETRY_AFTER, v));
     }
     e
+}
+
+/// The principal handlers see (`OpCtx::actor`).
+fn actor_of(auth: &AuthInfo) -> kit_registry::Actor {
+    kit_registry::Actor {
+        kind: auth.kind,
+        token_id: auth.token_id,
+    }
 }

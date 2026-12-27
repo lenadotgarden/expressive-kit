@@ -683,3 +683,24 @@ fn entity_hint_is_generic() {
     );
     assert_eq!(kit_store::entity_of(&json!({"n": 1})), None);
 }
+
+#[test]
+fn token_capabilities_update_in_place_and_not_on_a_revoked_token() {
+    let d = TmpDir::new();
+    let s = Store::open(d.path().join("l.db")).unwrap();
+    let t = s.create_token("a", Scope::Write, "h1", 1).unwrap();
+    assert!(
+        s.set_token_capabilities(t.id, &["classify".to_owned()])
+            .unwrap()
+    );
+    let r = s.token_by_id(t.id).unwrap().unwrap();
+    assert_eq!(r.capabilities, vec!["classify".to_owned()]);
+    assert_eq!(
+        s.find_token("h1").unwrap().unwrap().id,
+        t.id,
+        "the secret hash is unchanged"
+    );
+    s.revoke_token(t.id, 2).unwrap();
+    assert!(!s.set_token_capabilities(t.id, &[]).unwrap());
+    assert!(!s.set_token_capabilities(99, &[]).unwrap());
+}

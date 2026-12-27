@@ -1,5 +1,6 @@
 //! The injected environment of one command call.
 
+use crate::registry::CallerKind;
 use crate::registry::SideEffect;
 use kit_hlc::{CivilDate, Hlc, HlcClock, Id, UtcMs};
 use kit_oplog::{OP_VERSION, Op, OpPayload};
@@ -9,6 +10,9 @@ use std::cell::{Cell, RefCell};
 /// `ctx_json`: `{now, tz_offset_min, device, id_base}`.
 #[derive(Debug, Clone, Copy, serde::Deserialize)]
 pub struct CtxEnv {
+    /// Who is calling (server calls only; devices and tests leave the default, a human).
+    #[serde(default)]
+    pub actor: Actor,
     /// Current instant, milliseconds since the Unix epoch.
     pub now: UtcMs,
     /// UTC offset of the device in minutes at `now`.
@@ -17,6 +21,24 @@ pub struct CtxEnv {
     pub device: Id,
     /// Fresh random id (UUIDv7 recommended) per call; sub ids derive from it.
     pub id_base: Id,
+}
+
+/// The principal of one call, for handlers that must treat agent callers more strictly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+pub struct Actor {
+    /// Kind of principal.
+    pub kind: CallerKind,
+    /// Row id of the token (0 for a device or a test).
+    pub token_id: i64,
+}
+
+impl Default for Actor {
+    fn default() -> Self {
+        Actor {
+            kind: CallerKind::Human,
+            token_id: 0,
+        }
+    }
 }
 
 /// Time, ids and HLC for the ops of one command call. Not `Sync` (interior counters). Embed it in the
@@ -29,6 +51,8 @@ pub struct OpCtx {
     pub tz_offset_min: i16,
     /// Device writing the ops.
     pub device: Id,
+    /// Who is calling.
+    pub actor: Actor,
     id_base: Id,
     id_n: Cell<u32>,
     clock: Cell<HlcClock>,
@@ -42,6 +66,7 @@ impl OpCtx {
             now: env.now,
             tz_offset_min: env.tz_offset_min,
             device: env.device,
+            actor: env.actor,
             id_base: env.id_base,
             id_n: Cell::new(0),
             clock: Cell::new(HlcClock::resume(env.device, max_hlc)),

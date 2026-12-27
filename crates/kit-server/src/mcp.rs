@@ -73,7 +73,11 @@ pub fn visible(c: &CommandMeta, auth: &AuthInfo) -> bool {
     if auth.scope < c.scope {
         return false;
     }
-    if c.tier == Tier::Commit && !auth.can_commit {
+    let delegated = c.delegated
+        && auth.kind == CallerKind::Agent
+        && c.capability
+            .is_some_and(|cap| auth.capabilities.iter().any(|x| x == cap));
+    if c.tier == Tier::Commit && !auth.can_commit && !delegated {
         return false;
     }
     match (auth.kind, c.capability) {

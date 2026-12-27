@@ -952,6 +952,21 @@ impl Store {
         })
     }
 
+    /// Replace the capabilities of an active token (operator tooling). Returns `false` when it does not exist or is
+    /// revoked. The token secret and every other field stay as they are.
+    pub fn set_token_capabilities(&self, id: i64, capabilities: &[String]) -> Result<bool> {
+        self.with_writer(|c| {
+            let n = c.execute(
+                "UPDATE tokens SET capabilities = ?2 WHERE id = ?1 AND revoked_at IS NULL",
+                params![
+                    id,
+                    serde_json::to_string(capabilities).unwrap_or_else(|_| "[]".into())
+                ],
+            )?;
+            Ok(n == 1)
+        })
+    }
+
     // ---- pairing codes -----------------------------------------------------
 
     /// Store a one-time pairing code by hash (valid until `expires_at`).

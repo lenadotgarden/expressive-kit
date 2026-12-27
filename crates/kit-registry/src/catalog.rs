@@ -71,6 +71,9 @@ pub struct CommandMeta {
     /// Capability required of integration and agent tokens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub capability: Option<&'static str>,
+    /// An agent holding the capability may run the command although it is commit tier.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub delegated: bool,
     /// Confirmation policy for agents.
     pub confirm: Confirm,
     /// Extra error codes.
@@ -115,6 +118,7 @@ impl Catalog {
                     needs_confirmation: c.needs_confirmation,
                     tier: c.tier,
                     capability: c.capability,
+                    delegated: c.delegated,
                     confirm: c.confirm,
                     errors: c.errors,
                     mcp: c.mcp,

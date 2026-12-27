@@ -80,6 +80,7 @@ commands! {
         entry_issue_confirm, Write, ConfirmIn, Out, confirm, "Commit.", r#"{"confirmation_id":"c"}"#, KeyRequired, false, consumes_confirmation(), server_only();
         entry_ingest, Write, Empty, Out, nothing, "Integration entry point.", "{}", Natural, false, capability("events:write");
         entry_settle, Write, Empty, Out, nothing, "Needs a human when an agent asks.", "{}", Natural, false, human_for_agents();
+        entry_classify, Write, Empty, Out, nothing, "Commit tier, delegated to agents holding classify.", "{}", Natural, false, commit(), delegated("classify");
         entry_fail, Write, Empty, Out, fails, "Fails.", "{}", Natural, false;
         entry_send, Write, Empty, Out, nothing, "Talks to the outside.", "{}", Natural, false, external();
         entry_purge, Admin, Empty, Out, nothing, "Admin.", "{}", Natural, false;
@@ -104,6 +105,7 @@ fn env() -> kit_registry::CtxEnv {
         tz_offset_min: 0,
         device: Id::from_u128(0xd),
         id_base: Id::from_u128(0x77),
+        actor: kit_registry::Actor::default(),
     }
 }
 
@@ -391,4 +393,35 @@ fn the_browser_surface_answers_needs_server_for_server_only_commands() {
         serde_json::from_str(&Engine::<App>::verify_ops(&json!([op]).to_string())).unwrap();
     assert_eq!(v["ok"], true);
     assert_eq!(Engine::<App>::new().derive(&ctx).unwrap(), "null");
+}
+
+#[test]
+fn a_delegated_commit_command_opens_to_an_agent_holding_the_capability_and_nothing_else() {
+    let mut agent = caller(CallerKind::Agent, Scope::Write, false);
+    // without the capability: refused, and the tool is not listed
+    let d = Registry::<App>::get("entry_classify").unwrap();
+    assert!(d.delegated);
+    assert_eq!(
+        run("entry_classify", json!({}), &agent)
+            .unwrap_err()
+            .http_status(),
+        403
+    );
+    assert!(!Registry::<App>::visible(d, &agent));
+    agent.capabilities = vec!["classify".into()];
+    assert!(run("entry_classify", json!({}), &agent).is_ok());
+    assert!(Registry::<App>::visible(d, &agent));
+    // the capability opens nothing else: other commit commands and hand overs stay refused
+    for other in ["entry_issue_confirm", "entry_settle"] {
+        let input = json!({"confirmation_id": "c"});
+        assert_eq!(
+            run(other, input, &agent).unwrap_err().http_status(),
+            403,
+            "{other}"
+        );
+    }
+    // an integration holding the same string gets nothing: delegation is for agents
+    let mut integ = caller(CallerKind::Integration, Scope::Write, false);
+    integ.capabilities = vec!["classify".into()];
+    assert!(run("entry_classify", json!({}), &integ).is_err());
 }

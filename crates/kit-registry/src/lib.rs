@@ -29,7 +29,7 @@ pub mod registry;
 pub mod text;
 
 pub use catalog::{Catalog, CommandMeta, normalize_schema, schema_document};
-pub use ctx::{CtxEnv, OpCtx};
+pub use ctx::{Actor, CtxEnv, OpCtx};
 pub use registry::{
     Caller, CallerKind, CommandDef, CommandOutcome, CommandSet, Confirm, EntityAccess, ExecOpts,
     Idempotency, McpHints, Registry, Scope, SideEffect, Tier, schema_of,

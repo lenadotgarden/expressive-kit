@@ -366,6 +366,10 @@ pub struct CommandDef<D: Domain, C> {
     pub tier: Tier,
     /// Capability an integration or agent token must hold to call it (`events:write`).
     pub capability: Option<&'static str>,
+    /// An agent token holding `capability` may run this command although its tier is `Commit` (or it hands over to
+    /// a human): a narrow delegation chosen per command. A human still runs it as before, every other commit tier
+    /// command stays refused to agents.
+    pub delegated: bool,
     /// Whether an agent without commit rights has to hand over to a human.
     pub confirm: Confirm,
     /// Error codes the command can return besides the generic ones (documented in OpenAPI and MCP).
@@ -423,6 +427,7 @@ impl<D: Domain, C> CommandDef<D, C> {
             needs_confirmation,
             tier: Tier::default_for(scope),
             capability: None,
+            delegated: false,
             confirm: Confirm::None,
             errors: &[],
             mcp: McpHints {
@@ -470,6 +475,13 @@ impl<D: Domain, C> CommandDef<D, C> {
     /// Require a capability.
     pub const fn capability(mut self, capability: &'static str) -> Self {
         self.capability = Some(capability);
+        self
+    }
+    /// Delegate this command (commit tier or hand over) to agent tokens holding `capability`; refused to agents
+    /// without it. The command must still carry its own safety rails (plan hash, caps) for agent callers.
+    pub const fn delegated(mut self, capability: &'static str) -> Self {
+        self.capability = Some(capability);
+        self.delegated = true;
         self
     }
     /// An agent without commit rights must hand over to a human.
@@ -690,7 +702,8 @@ impl<D: CommandSet> Registry<D> {
                 return Err(forbidden("a capability of the integration token"));
             }
         }
-        if def.tier == Tier::Commit && !caller.can_commit {
+        let delegate = def.delegated && Self::holds_delegation(def, caller);
+        if def.tier == Tier::Commit && !caller.can_commit && !delegate {
             return Err(CoreError::new(
                 "needs_confirmation",
                 format!(
@@ -702,6 +715,7 @@ impl<D: CommandSet> Registry<D> {
         if def.confirm == Confirm::HumanForAgents
             && caller.kind == CallerKind::Agent
             && !caller.can_commit
+            && !delegate
         {
             return Err(CoreError::new(
                 "needs_confirmation",
@@ -715,6 +729,14 @@ impl<D: CommandSet> Registry<D> {
             return Err(CoreError::IdempotencyKeyRequired(def.name.to_owned()));
         }
         Ok(())
+    }
+
+    /// Whether an agent caller holds the capability a delegated command names.
+    pub fn holds_delegation(def: &CommandDef<D, D::Ctx>, caller: &Caller) -> bool {
+        caller.kind == CallerKind::Agent
+            && def
+                .capability
+                .is_some_and(|c| caller.capabilities.iter().any(|x| x == c))
     }
 
     /// Entity scope: a caller limited to some entities may only call an `entity_scoped` command for them.
@@ -767,7 +789,10 @@ impl<D: CommandSet> Registry<D> {
     /// Whether the command should be listed for the caller (MCP `tools/list`): commit tier commands are hidden from
     /// callers without `can_commit`, and an integration sees only the commands of its capabilities.
     pub fn visible(def: &CommandDef<D, D::Ctx>, caller: &Caller) -> bool {
-        if def.tier == Tier::Commit && !caller.can_commit {
+        if def.tier == Tier::Commit
+            && !caller.can_commit
+            && !(def.delegated && Self::holds_delegation(def, caller))
+        {
             return false;
         }
         match caller.kind {
@@ -803,6 +828,9 @@ impl<D: CommandSet> Registry<D> {
                         "tier": c.tier.as_str(),
                         "server_only": c.needs_server(),
                     });
+                    if c.delegated {
+                        v["delegated"] = json!(true);
+                    }
                     if let Some(cap) = c.capability {
                         v["capability"] = json!(cap);
                     }
