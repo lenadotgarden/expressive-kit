@@ -703,6 +703,10 @@ impl<D: CommandSet> Registry<D> {
             }
         }
         let delegate = def.delegated && Self::holds_delegation(def, caller);
+        if delegate && !caller.opts.has_idempotency_key {
+            // a delegated commit is retried by an agent: it always names its attempt
+            return Err(CoreError::IdempotencyKeyRequired(def.name.to_owned()));
+        }
         if def.tier == Tier::Commit && !caller.can_commit && !delegate {
             return Err(CoreError::new(
                 "needs_confirmation",

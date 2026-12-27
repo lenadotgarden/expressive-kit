@@ -410,6 +410,15 @@ fn a_delegated_commit_command_opens_to_an_agent_holding_the_capability_and_nothi
     assert!(!Registry::<App>::visible(d, &agent));
     agent.capabilities = vec!["classify".into()];
     assert!(run("entry_classify", json!({}), &agent).is_ok());
+    // a delegated commit always names its attempt
+    let mut keyless = agent.clone();
+    keyless.opts.has_idempotency_key = false;
+    assert_eq!(
+        run("entry_classify", json!({}), &keyless)
+            .unwrap_err()
+            .code(),
+        "idempotency_key_required"
+    );
     assert!(Registry::<App>::visible(d, &agent));
     // the capability opens nothing else: other commit commands and hand overs stay refused
     for other in ["entry_issue_confirm", "entry_settle"] {
